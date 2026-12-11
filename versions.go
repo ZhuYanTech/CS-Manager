@@ -21,10 +21,10 @@ type appIdentity struct {
 	Official bool
 }
 type linuxHost struct {
-	Distro, ID, RuntimeError string
-	Desktop                  bool
-	Active                   *bool
-	Missing                  []string
+	Distro, ID, RuntimeError, SandboxIssue string
+	Desktop                                bool
+	Active                                 *bool
+	Missing                                []string
 }
 type updateState struct {
 	Linux            *linuxHost       `json:"linux,omitempty"`

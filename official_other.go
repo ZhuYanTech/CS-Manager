@@ -65,6 +65,8 @@ func linuxInfo() linuxHost {
 	}
 	if !good {
 		s.Missing = append(s.Missing, "bubblewrap ≥ 0.8")
+	} else if exec.CommandContext(ctx, "/usr/bin/bwrap", "--unshare-user", "--ro-bind", "/", "/", "--", "/bin/true").Run() != nil {
+		s.SandboxIssue = "bubblewrap 无法创建用户命名空间。请管理员检查 AppArmor 或容器策略是否允许发行版的 bwrap 创建沙箱，再刷新。"
 	}
 	if _, e := exec.LookPath("socat"); e != nil {
 		s.Missing = append(s.Missing, "socat")
@@ -140,6 +142,9 @@ func linuxAction(action, p string) error {
 	case "stop":
 		return linuxcs.Stop(ctx, p)
 	case "start", "launch":
+		if h := linuxInfo(); h.SandboxIssue != "" {
+			return errors.New(h.SandboxIssue)
+		}
 		return linuxcs.Launch(ctx, p, action == "launch")
 	}
 	return errors.New("未知 Linux 操作")

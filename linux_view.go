@@ -54,6 +54,9 @@ func (w *window) linuxView(c *ui.Context) {
 		if s.Latest != "" {
 			ui.Text(c, "官方最新版本   "+s.Latest)
 		}
+		if h.SandboxIssue != "" {
+			ui.Text(c, h.SandboxIssue).FillWidth()
+		}
 		if h.RuntimeError != "" {
 			ui.Text(c, h.RuntimeError).FillWidth()
 		}
@@ -102,7 +105,7 @@ func (w *window) linuxView(c *ui.Context) {
 			if h.Desktop {
 				a, l = "launch", "打开浏览器工作区"
 			}
-			ui.PrimaryButton(c, l).Disabled(w.busy || w.path == "" || h.Active == nil || len(h.Missing) > 0).OnClick(func() { w.doLinux(a) })
+			ui.PrimaryButton(c, l).Disabled(w.busy || w.path == "" || h.Active == nil || h.SandboxIssue != "" || len(h.Missing) > 0).OnClick(func() { w.doLinux(a) })
 			ui.Button(c, "停止 CS 后台").Disabled(w.busy || h.Active == nil || !*h.Active).OnClick(func() { w.confirm = "linux-stop" })
 		})
 		if w.confirm == "linux-stop" {

@@ -63,20 +63,15 @@ jobs:
           ./cs-manager-smoke.exe install
           ./cs-manager-smoke.exe check-update | tee /dev/stderr | jq -e '.linux.ID == "ubuntu" and .Installed.Version == .Latest and .Available == false and .linux.Active == false'
           trap './cs-manager-smoke.exe stop' EXIT
-          if ! ./cs-manager-smoke.exe start; then
-            # Classify startup errors in the empty test profile; keep URLs and session data out of CI logs.
-            cli="$XDG_DATA_HOME/cs-manager/bin/claude-science"
-            timeout 20 "$cli" serve --no-browser --port 8765 > "$RUNNER_TEMP/first-start.log" 2>&1 || true
-            python3 - "$RUNNER_TEMP/first-start.log" <<'PY'
-          import pathlib, re, sys
-          for line in pathlib.Path(sys.argv[1]).read_text(errors='replace').splitlines()[-30:]:
-              if re.search('https?://|nonce|secret|token|password|credential|bearer', line, re.I):
-                  print('startup diagnostic omitted (sensitive)')
-              else:
-                  print(re.sub(r'[A-Za-z0-9_+=./-]{32,}', '[identifier]', line)[:300])
-          PY
-            exit 1
+          if ! /usr/bin/bwrap --unshare-user --ro-bind / / -- /bin/true; then
+            ./cs-manager-smoke.exe check-update | jq -e '.linux.SandboxIssue | length > 0'
+            # The disposable Ubuntu VM needs an executable-specific AppArmor userns rule
+            # for the distro-provided bubblewrap. Keep global userns restrictions enabled.
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile cs-manager-ci-bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' > "$RUNNER_TEMP/bwrap.profile"
+            sudo apparmor_parser -r "$RUNNER_TEMP/bwrap.profile"
+            /usr/bin/bwrap --unshare-user --ro-bind / / -- /bin/true
           fi
+          ./cs-manager-smoke.exe start
           ./cs-manager-smoke.exe check-update | jq -e '.linux.Active == true'
           ./cs-manager-smoke.exe stop
           ./cs-manager-smoke.exe check-update | jq -e '.linux.Active == false'
