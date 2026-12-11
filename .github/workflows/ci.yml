@@ -53,6 +53,13 @@ jobs:
         run: |
           go build -o cs-manager-smoke.exe .
           test "$(./cs-manager-smoke.exe --version | tr -d '\r')" = "$(tr -d '\r\n' < VERSION)"
+      - name: Probe WSL onboarding on Windows without changing host features
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $state = .\cs-manager-smoke.exe check-update | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $state.wslStage -notin @('enable','distro','available')) { throw 'Unexpected initial WSL state' }
+          Write-Output "Detected WSL state $($state.wslStage)"
   packaged:
     needs: build
     strategy:

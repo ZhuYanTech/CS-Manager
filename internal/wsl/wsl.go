@@ -67,18 +67,18 @@ setsid claude-science serve --no-browser --port 8765 </dev/null >/dev/null 2>&1 
 const login = pathSetup + `exec claude-science url`
 
 func inDistro(ctx context.Context, run Run, distro, script string) ([]byte, error) {
-	return run(ctx, "--distribution", distro, "--exec", "/bin/sh", "-c", script)
+	return execute(ctx, run, "--distribution", distro, "--exec", "/bin/sh", "-c", script)
 }
 
 // Detect returns installations in default-first order. Passing a distro selects
 // that exact registered WSL2 name without probing any other distribution.
 func Detect(ctx context.Context, run Run, selected string) ([]Installation, error) {
-	raw, err := run(ctx, "--list", "--verbose")
+	names, err := List(ctx, run)
 	if err != nil {
 		return nil, err
 	}
 	var found []Installation
-	for _, name := range distros(raw) {
+	for _, name := range names {
 		if selected != "" && selected != name {
 			continue
 		}
@@ -97,6 +97,9 @@ func Running(ctx context.Context, run Run, name string) (*bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, _ := inDistro(ctx, run, name, status)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var state struct{ Running *bool }
 	if json.Unmarshal(out, &state) != nil || state.Running == nil {
 		return nil, errors.New("无法确认 WSL 中的 CS 服务状态")

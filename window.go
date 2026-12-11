@@ -37,6 +37,7 @@ type window struct {
 	verified                                modelPrefs
 	partial                                 string
 	cancelReply                             context.CancelFunc
+	resumeChecked                           bool
 }
 
 // Worker returns a closure applied only on the UI thread. Capture editable input before starting.
@@ -70,11 +71,12 @@ func (w *window) refresh() {
 			w.path = p
 			w.state = s
 			w.ready = err == nil
-			if len(s.WSL) > 0 {
-				w.path = s.DetectedPath
-				for _, i := range s.WSL {
-					if i.Distro == old {
-						w.path = old
+			if runtime.GOOS == "windows" {
+				w.selectDistro(s, old)
+				if !w.resumeChecked && err == nil {
+					w.resumeChecked = true
+					if shouldResume(s) {
+						w.doWSL("setup", s.WSLPending)
 					}
 				}
 			}

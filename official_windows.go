@@ -46,11 +46,45 @@ func installedPath() string {
 }
 
 func checkOfficial(ctx context.Context, app string) (updateState, error) {
-	found, err := detectedWSL(ctx, app)
-	if err != nil || len(found) == 0 {
-		return updateState{}, err
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	s := updateState{}
+	var err error
+	s.WSLPending, err = pendingDistro()
+	if err != nil {
+		return s, err
 	}
-	s := updateState{DetectedPath: found[0].Distro, Installed: appIdentity{Version: found[0].Version}}
+	names, listErr := wsl.List(ctx, runWSL)
+	s.WSLLinux = names
+	if len(names) == 0 {
+		_, statusErr := runWSL(ctx, "--status")
+		switch {
+		case ctx.Err() != nil:
+			return s, ctx.Err()
+		case statusErr != nil:
+			s.WSLStage = "enable"
+			if s.WSLPending != "" {
+				s.WSLStage = "restart"
+			}
+		default:
+			s.WSLStage = "distro"
+		}
+		return s, nil
+	}
+	if listErr != nil {
+		return s, listErr
+	}
+	s.WSLStage = "available"
+	found, err := detectedWSL(ctx, app)
+	if err != nil {
+		return s, err
+	}
+	if len(found) == 0 {
+		s.DetectedPath = names[0]
+		return s, nil
+	}
+	s.DetectedPath = found[0].Distro
+	s.Installed = appIdentity{Version: found[0].Version}
 	for _, i := range found {
 		active, _ := wsl.Running(ctx, runWSL, i.Distro)
 		s.WSL = append(s.WSL, runtimeInstall{i.Distro, i.Version, active})

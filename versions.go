@@ -21,6 +21,9 @@ type appIdentity struct {
 	Official bool
 }
 type updateState struct {
+	WSLStage         string           `json:"wslStage,omitempty"`
+	WSLLinux         []string         `json:"wslDistros,omitempty"`
+	WSLPending       string           `json:"wslPending,omitempty"`
 	WSL              []runtimeInstall `json:"wsl,omitempty"`
 	DetectedPath     string           `json:"detectedPath,omitempty"`
 	ChannelAvailable bool             `json:"officialChannelAvailable"`
