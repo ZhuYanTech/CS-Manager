@@ -179,7 +179,8 @@ func TestOpenAIStreamChatErrors(t *testing.T) {
 		{"http status", "", "503", "text/event-stream", 503},
 		{"http error body", `{"error":{"message":"busy"}}`, "busy", "application/json", 429},
 		{"malformed chunk", "data: {oops\n\n", "", "text/event-stream", 200},
-		{"stream error object", "data: {\"error\":{\"message\":\"overloaded\"}}\n\n", "", "text/event-stream", 200},
+		{"stream error object", "data: {\"error\":{\"message\":\"overloaded\"}}\n\n", "overloaded", "text/event-stream", 200},
+		{"named stream error", "event: error\ndata: offline\n\n", "offline", "text/event-stream", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
