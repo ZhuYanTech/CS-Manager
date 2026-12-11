@@ -1,0 +1,423 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const officialChannel = true
+const releaseBase = "https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/"
+const publisher = `=identifier "com.anthropic.claudescience" and anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"`
+const maxArchive = 2 << 30
+
+type officialRelease struct {
+	Version string
+	URL     string
+}
+type exchangeReceipt struct{ Before, After appIdentity }
+
+func trustedAsset(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasPrefix(raw, releaseBase) || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || u.User != nil || path.Clean(u.Path) != u.Path {
+		return false
+	}
+	rest := strings.TrimPrefix(raw, releaseBase)
+	parts := strings.Split(rest, "/")
+	return len(parts) == 2 && parts[0] != "" && parts[1] == "Claude-Science-Desktop-darwin-arm64.zip"
+}
+
+var releaseHTTP = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func getRelease(ctx context.Context, address string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
+	if err != nil {
+		return nil, err
+	}
+	r, err := releaseHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if r.StatusCode != 200 {
+		r.Body.Close()
+		return nil, fmt.Errorf("官方更新源返回 HTTP %d", r.StatusCode)
+	}
+	return r, nil
+}
+func parseFeed(raw []byte) (officialRelease, error) {
+	var feed struct {
+		CurrentRelease string
+		Releases       []struct {
+			Version  string
+			UpdateTo officialRelease
+		}
+	}
+	if len(raw) > 1<<20 || json.Unmarshal(raw, &feed) != nil {
+		return officialRelease{}, errors.New("更新清单无效")
+	}
+	if _, err := versionParts(feed.CurrentRelease); err != nil {
+		return officialRelease{}, err
+	}
+	var result officialRelease
+	for _, r := range feed.Releases {
+		if r.Version != feed.CurrentRelease {
+			continue
+		}
+		if result.URL != "" || r.UpdateTo.Version != r.Version || !trustedAsset(r.UpdateTo.URL) {
+			return officialRelease{}, errors.New("更新清单中的版本或下载地址无效")
+		}
+		result = r.UpdateTo
+	}
+	if result.URL == "" {
+		return result, errors.New("未找到当前官方 arm64 安装包")
+	}
+	return result, nil
+}
+func latestRelease(ctx context.Context) (officialRelease, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := getRelease(ctx, releaseBase+"app-update-darwin-arm64.json")
+	if err != nil {
+		return officialRelease{}, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+	if err != nil {
+		return officialRelease{}, err
+	}
+	return parseFeed(b)
+}
+
+func identifyApp(app string) (appIdentity, error) {
+	var id appIdentity
+	resolved, err := filepath.EvalSymlinks(app)
+	if err != nil || resolved != filepath.Clean(app) {
+		return id, fmt.Errorf("无法核实应用目录 %s", app)
+	}
+	plist := filepath.Join(app, "Contents/Info.plist")
+	field := func(key string) string {
+		b, _ := exec.Command("/usr/bin/plutil", "-extract", key, "raw", plist).Output()
+		return strings.TrimSpace(string(b))
+	}
+	if field("CFBundleIdentifier") != "com.anthropic.claudescience" {
+		return id, errors.New("不是 Claude Science 应用包")
+	}
+	id.Version = field("CFBundleShortVersionString")
+	if _, err := versionParts(id.Version); err != nil {
+		return id, err
+	}
+	args := []string{"--verify", "--deep", "--strict", "--architecture", "arm64"}
+	if err := exec.Command("/usr/bin/codesign", append(slices.Clone(args), app)...).Run(); err != nil {
+		return id, errors.New("应用包没有通过完整性校验")
+	}
+	b, err := exec.Command("/usr/bin/codesign", "-dvvv", app).CombinedOutput()
+	if err != nil {
+		return id, err
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if hash, ok := strings.CutPrefix(line, "CDHash="); ok {
+			id.CDHash = hash
+		}
+	}
+	if id.CDHash == "" {
+		return id, errors.New("未找到签名指纹")
+	}
+	id.Official = exec.Command("/usr/bin/codesign", append(args, "-R", publisher, app)...).Run() == nil
+	return id, nil
+}
+func appRunning(app string) (bool, error) {
+	b, err := exec.Command("/bin/ps", "-axww", "-o", "comm=").Output()
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), app+"/") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func requireStopped(app string) error {
+	running, err := appRunning(app)
+	if err != nil {
+		return err
+	}
+	if running {
+		return errors.New("Claude Science 桌面或后台正在运行。请在任务结束后正常退出并停止保活，再重试。")
+	}
+	return nil
+}
+func checkOfficial(ctx context.Context, app string) (updateState, error) {
+	s := updateState{ChannelAvailable: true}
+	var err error
+	_, statErr := os.Lstat(app)
+	missing := errors.Is(statErr, os.ErrNotExist)
+	if !missing {
+		s.DetectedPath = app
+		s.Installed, err = identifyApp(app)
+		if err != nil {
+			return s, err
+		}
+	}
+	s.Running, err = appRunning(app)
+	if err != nil {
+		return s, err
+	}
+	r, err := latestRelease(ctx)
+	if err != nil {
+		return s, err
+	}
+	s.Latest = r.Version
+	if missing {
+		s.Available = true
+		return s, nil
+	}
+	cmp, err := compareVersions(r.Version, s.Installed.Version)
+	s.Available = cmp > 0 || (cmp == 0 && !s.Installed.Official)
+	return s, err
+}
+
+func downloadApp(ctx context.Context, r officialRelease, dir string) (string, error) {
+	if !trustedAsset(r.URL) {
+		return "", errors.New("更新地址无效")
+	}
+	res, err := getRelease(ctx, r.URL)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	archive := filepath.Join(dir, "release.zip")
+	f, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	n, copyErr := io.Copy(f, io.LimitReader(res.Body, maxArchive+1))
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil || n > maxArchive {
+		return "", errors.New("安装包下载失败或超过大小限制")
+	}
+	if err := validateArchive(archive); err != nil {
+		return "", err
+	}
+	if err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", archive, dir).Run(); err != nil {
+		return "", errors.New("无法解压官方安装包")
+	}
+	candidate := filepath.Join(dir, "Claude Science.app")
+	id, err := identifyApp(candidate)
+	if err != nil || !id.Official || id.Version != r.Version {
+		return "", errors.New("下载的应用与官方签名或发布版本不匹配")
+	}
+	return candidate, nil
+}
+func validateArchive(file string) error {
+	z, err := zip.OpenReader(file)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	var total uint64
+	for _, f := range z.File {
+		name := strings.TrimSuffix(f.Name, "/")
+		if name == "" || path.IsAbs(name) || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") {
+			return errors.New("安装包包含异常路径")
+		}
+		if name != "Claude Science.app" && !strings.HasPrefix(name, "Claude Science.app/") && name != "__MACOSX" && !strings.HasPrefix(name, "__MACOSX/") {
+			return errors.New("安装包顶层目录无效")
+		}
+		if f.UncompressedSize64 > 8<<30-total {
+			return errors.New("解压大小超过限制")
+		}
+		total += f.UncompressedSize64
+		if f.Mode()&os.ModeSymlink != 0 {
+			rc, err := f.Open()
+			if err != nil {
+				return err
+			}
+			b, err := io.ReadAll(io.LimitReader(rc, 4097))
+			rc.Close()
+			target := string(b)
+			resolved := path.Join(path.Dir(name), target)
+			if err != nil || len(b) > 4096 || path.IsAbs(target) || !strings.HasPrefix(resolved, "Claude Science.app/") {
+				return errors.New("安装包包含异常链接")
+			}
+		}
+	}
+	return nil
+}
+
+func withUpdateLock(app string, work func(string) error) error {
+	root := filepath.Join(filepath.Dir(app), ".cs-manager-backups")
+	if err := os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
+		return errors.New("备份目录所有者或权限异常")
+	}
+	d, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return errors.New("另一项更新或恢复正在进行")
+	}
+	return work(root)
+}
+func swapApps(app, other string, current, desired appIdentity) error {
+	a, e1 := identifyApp(app)
+	b, e2 := identifyApp(other)
+	if e1 != nil || e2 != nil || a != current || b != desired {
+		return errors.New("安装或备份在操作前发生变化")
+	}
+	if err := requireStopped(app); err != nil {
+		return err
+	}
+	if err := unix.RenameatxNp(unix.AT_FDCWD, app, unix.AT_FDCWD, other, unix.RENAME_SWAP); err != nil {
+		return err
+	}
+	actual, err := identifyApp(app)
+	if err != nil || actual != desired {
+		return errors.New("应用已交换，重新核验失败。原安装仍在备份目录")
+	}
+	return nil
+}
+func installOfficial(ctx context.Context, app, expected string) (string, error) {
+	var backup string
+	err := requireStopped(app)
+	if err != nil {
+		return "", err
+	}
+	err = withUpdateLock(app, func(root string) error {
+		_, statErr := os.Lstat(app)
+		missing := errors.Is(statErr, os.ErrNotExist)
+		var before appIdentity
+		var err error
+		if !missing {
+			before, err = identifyApp(app)
+			if err != nil {
+				return err
+			}
+		}
+		r, err := latestRelease(ctx)
+		if err != nil {
+			return err
+		}
+		if r.Version != expected {
+			return errors.New("官方版本已变化，请重新检查更新")
+		}
+		cmp, _ := compareVersions(r.Version, before.Version)
+		if !missing && (cmp < 0 || (cmp == 0 && before.Official)) {
+			return errors.New("已是当前版本或更高版本")
+		}
+		dir, err := os.MkdirTemp(root, time.Now().UTC().Format("20060102T150405.000000000Z")+"-")
+		if err != nil {
+			return err
+		}
+		retain := false
+		defer func() {
+			if !retain {
+				os.RemoveAll(dir)
+			}
+		}()
+		candidate, err := downloadApp(ctx, r, dir)
+		if err != nil {
+			return err
+		}
+		after, err := identifyApp(candidate)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(dir, "release.zip")); err != nil {
+			return err
+		}
+		if missing {
+			if err := requireStopped(app); err != nil {
+				return err
+			}
+			return unix.RenameatxNp(unix.AT_FDCWD, candidate, unix.AT_FDCWD, app, unix.RENAME_EXCL)
+		}
+		raw, _ := json.Marshal(exchangeReceipt{before, after})
+		if err := os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600); err != nil {
+			return err
+		}
+		retain = true
+		backup = candidate
+		return swapApps(app, candidate, before, after)
+	})
+	return backup, err
+}
+func restoreOfficial(app string) (string, error) {
+	var version string
+	err := requireStopped(app)
+	if err != nil {
+		return "", err
+	}
+	err = withUpdateLock(app, func(root string) error {
+		current, err := identifyApp(app)
+		if err != nil {
+			return err
+		}
+		dirs, err := os.ReadDir(root)
+		if err != nil {
+			return err
+		}
+		slices.Reverse(dirs)
+		for _, entry := range dirs {
+			if !entry.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, entry.Name())
+			b, err := os.ReadFile(filepath.Join(dir, "receipt.json"))
+			var r exchangeReceipt
+			if err != nil || json.Unmarshal(b, &r) != nil || r.After != current {
+				continue
+			}
+			saved := filepath.Join(dir, "Claude Science.app")
+			actual, err := identifyApp(saved)
+			if err != nil || actual != r.Before {
+				continue
+			}
+			version = r.Before.Version
+			return swapApps(app, saved, current, r.Before)
+		}
+		return errors.New("没有与当前安装匹配的更新备份")
+	})
+	return version, err
+}
+
+func installedPath() string {
+	home, _ := os.UserHomeDir()
+	paths := []string{"/Applications/Claude Science.app", filepath.Join(home, "Applications", "Claude Science.app")}
+	for _, p := range paths {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			return p
+		}
+	}
+	return paths[0]
+}
+func launchOriginal(app string) error {
+	id, err := identifyApp(app)
+	if err != nil {
+		return err
+	}
+	if !id.Official {
+		return errors.New("当前安装使用本地签名。启动原版需要先安装官方签名的 Claude Science。")
+	}
+	return exec.Command("/usr/bin/open", app).Run()
+}

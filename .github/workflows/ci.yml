@@ -1,0 +1,76 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: test "$(uname -m)" = arm64
+      - run: make test
+      - run: make package
+      - run: node --test npm/test/*.test.js
+      - name: Pack the verified app
+        working-directory: npm
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          npm pack --pack-destination "$RUNNER_TEMP/release"
+          cp assets/CS-Manager-darwin-arm64.zip assets/cs-manager-linux-x64 assets/cs-manager-win32-x64.exe "$RUNNER_TEMP/release/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cs-manager-package
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - run: go test ./...
+      - run: go vet ./...
+      - shell: bash
+        run: |
+          go build -o cs-manager-smoke.exe .
+          test "$(./cs-manager-smoke.exe --version | tr -d '\r')" = "$(tr -d '\r\n' < VERSION)"
+  packaged:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: cs-manager-package
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - shell: bash
+        run: |
+          npm install --global --offline --no-audit --no-fund ./cretu-cs-manager-*.tgz
+          version=$(cs-manager --version | tr -d '\r')
+          test -n "$version" && test -f "cretu-cs-manager-$version.tgz"

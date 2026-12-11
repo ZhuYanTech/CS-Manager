@@ -1,0 +1,16 @@
+{
+  "name": "@cretu/cs-manager",
+  "version": "1.0.0",
+  "description": "CS Manager for macOS arm64, Linux x64 and Windows x64",
+  "repository": { "type": "git", "url": "git+https://github.com/Cretu/CS-Manager.git" },
+  "bin": { "cs-manager": "bin/cs-manager.js" },
+  "files": ["bin/", "assets/CS-Manager-darwin-arm64.zip", "assets/cs-manager-linux-x64", "assets/cs-manager-win32-x64.exe"],
+  "os": ["darwin", "linux", "win32"],
+  "cpu": ["arm64", "x64"],
+  "engines": { "node": ">=20" },
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "prepack": "node scripts/check-package.js",
+    "test": "node --test test/launcher.test.js"
+  }
+}

@@ -1,0 +1,44 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: build
+    runs-on: macos-15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cs-manager-package
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Publish through npm trusted publishing
+        run: npm publish "cretu-cs-manager-${GITHUB_REF_NAME#v}.tgz" --registry=https://registry.npmjs.org --access public
+  release:
+    needs: build
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cs-manager-package
+      - name: Attach platform downloads and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(CS-Manager-darwin-arm64.zip cs-manager-linux-x64 cs-manager-win32-x64.exe)
+          shasum -a 256 "${files[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
