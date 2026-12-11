@@ -20,7 +20,14 @@ type appIdentity struct {
 	CDHash   string
 	Official bool
 }
+type linuxHost struct {
+	Distro, ID, RuntimeError string
+	Desktop                  bool
+	Active                   *bool
+	Missing                  []string
+}
 type updateState struct {
+	Linux            *linuxHost       `json:"linux,omitempty"`
 	WSLStage         string           `json:"wslStage,omitempty"`
 	WSLLinux         []string         `json:"wslDistros,omitempty"`
 	WSLPending       string           `json:"wslPending,omitempty"`

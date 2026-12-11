@@ -132,6 +132,11 @@ func cli(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
+	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "start" || args[0] == "stop"):
+		return linuxAction(args[0], p)
+	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "install" || args[0] == "update"):
+		_, err := installOfficial(ctx, p, "")
+		return err
 	case len(args) == 2 && (args[0] == "install" || args[0] == "update"):
 		_, err := installOfficial(ctx, p, args[1])
 		return err

@@ -1,0 +1,30 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"testing"
+)
+
+func TestLinuxControls(t *testing.T) {
+	active := true
+	w := window{ready: true, state: updateState{Available: true, ChannelAvailable: true, Linux: &linuxHost{Distro: "Ubuntu", Desktop: true}}}
+	s := ui.NewTester(w.linuxView, 720, 700)
+	b, ok := s.AccessByRole(ui.RoleButton, "安装官方 CS")
+	if !ok || b.Disabled {
+		t.Fatal("missing install")
+	}
+	w.path = "/usr/bin/claude-science"
+	w.state.Running = true
+	w.state.Linux.Active = &active
+	s = ui.NewTester(w.linuxView, 720, 700)
+	b, ok = s.AccessByRole(ui.RoleButton, "更新官方 CS")
+	if !ok || !b.Disabled {
+		t.Fatal("update while running")
+	}
+	if e := s.Click("停止 CS 后台"); e != nil {
+		t.Fatal(e)
+	}
+	if _, ok = s.AccessByRole(ui.RoleButton, "确认执行"); !ok || w.busy {
+		t.Fatal("must confirm stop")
+	}
+}

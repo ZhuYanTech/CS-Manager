@@ -189,16 +189,8 @@ func (w *window) home(c *ui.Context) {
 		w.wslView(c)
 		return
 	}
-	if !officialChannel {
-		card(c, "平台支持", func() {
-			if w.path != "" {
-				ui.Text(c, "检测到可能的 CS 安装："+w.path).FillWidth()
-			} else {
-				ui.Text(c, "常用目录中未检测到 Claude Science。")
-			}
-			ui.Text(c, "此平台尚无已核实的 CS 官方安装源。可在「自定义模型」连接本机服务并开始对话。").FillWidth()
-			ui.Button(c, "进入自定义模型").OnClick(func() { w.page = chatPage; w.notice = "" })
-		})
+	if runtime.GOOS == "linux" {
+		w.linuxView(c)
 		return
 	}
 	card(c, "安装状态", func() {
