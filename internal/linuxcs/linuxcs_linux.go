@@ -47,7 +47,7 @@ func output(ctx context.Context, path string, arg string) ([]byte, error) {
 	return out, err
 }
 
-var versionLine = regexp.MustCompile(`(?i)^(?:claude[- ]science\s+)?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][a-z0-9.+-]+)?)$`)
+var versionLine = regexp.MustCompile(`(?i)^(?:claude[- ]science\s+)?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][a-z0-9.+-]+)?)(?:\s+\([a-z0-9 ,_-]+\))?$`)
 
 func running(ctx context.Context, path string) (*bool, error) {
 	out, err := output(ctx, path, "status")

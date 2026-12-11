@@ -61,7 +61,7 @@ jobs:
           export HOME="$RUNNER_TEMP/cs-home" XDG_DATA_HOME="$RUNNER_TEMP/cs-data"
           mkdir -p "$HOME" "$XDG_DATA_HOME"
           ./cs-manager-smoke.exe install
-          ./cs-manager-smoke.exe check-update | jq -e '.linux.ID == "ubuntu" and .Installed.Version == .Latest and .Available == false and .linux.Active == false'
+          ./cs-manager-smoke.exe check-update | tee /dev/stderr | jq -e '.linux.ID == "ubuntu" and .Installed.Version == .Latest and .Available == false and .linux.Active == false'
           trap './cs-manager-smoke.exe stop' EXIT
           ./cs-manager-smoke.exe start
           ./cs-manager-smoke.exe check-update | jq -e '.linux.Active == true'

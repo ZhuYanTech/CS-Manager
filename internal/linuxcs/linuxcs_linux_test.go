@@ -17,7 +17,7 @@ set -eu
 cd "$HOME"
 printf '%s\n' "$*" >> calls
 case "$1" in
-  --version) echo 'claude-science v1.2.3' ;;
+  --version) echo 'claude-science 1.2.3 (release, public)' ;;
   status)
     if [ -f malformed ]; then echo '{}'; exit 0; fi
     if [ -f ready ]; then echo '{"running":true}'; exit 0; fi
