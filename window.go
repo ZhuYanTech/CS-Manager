@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,11 @@ type window struct {
 	catalogBase, chatBase, chatModel, draft string
 	messages                                []localmodel.Message
 	npmLatest                               string
+	catalogProtocol                         string
+	chatProtocol                            string
+	verified                                modelPrefs
+	partial                                 string
+	cancelReply                             context.CancelFunc
 }
 
 // Worker returns a closure applied only on the UI thread. Capture editable input before starting.
@@ -56,10 +62,23 @@ func (w *window) job(label string, work func() (func(), error)) {
 	}()
 }
 func (w *window) refresh() {
-	p := installedPath()
-	w.job("正在检查本机安装和官方版本…", func() (func(), error) {
+	old := w.path
+	w.job("正在检查本机安装和版本…", func() (func(), error) {
+		p := installedPath()
 		s, err := checkOfficial(context.Background(), p)
-		return func() { w.path = p; w.state = s; w.ready = err == nil }, err
+		return func() {
+			w.path = p
+			w.state = s
+			w.ready = err == nil
+			if len(s.WSL) > 0 {
+				w.path = s.DetectedPath
+				for _, i := range s.WSL {
+					if i.Distro == old {
+						w.path = old
+					}
+				}
+			}
+		}, err
 	})
 }
 func (w *window) apply(action string) {
@@ -92,15 +111,19 @@ func (w *window) apply(action string) {
 func (w *window) modelsAction() {
 	p := w.prefs
 	w.job("正在获取模型目录…", func() (func(), error) {
-		ids, err := localmodel.Catalog(context.Background(), p.Base)
+		catalog := localmodel.Catalog
+		if p.Protocol == openAIProtocol {
+			catalog = localmodel.OpenAICatalog
+		}
+		ids, err := catalog(context.Background(), p.Base)
 		if err != nil {
-			return nil, err
+			return func() { w.catalogBase = ""; w.models = nil }, err
 		}
 		if !slices.Contains(ids, p.Model) {
 			p.Model = ids[0]
 		}
 		e := savePrefs(p)
-		return func() { w.models = ids; w.catalogBase = p.Base; w.prefs = p }, e
+		return func() { w.models = ids; w.catalogBase = p.Base; w.catalogProtocol = p.Protocol; w.prefs = p }, e
 	})
 }
 func (w *window) send() {
@@ -110,22 +133,46 @@ func (w *window) send() {
 		return
 	}
 	history := slices.Clone(w.messages)
-	if p.Base != w.chatBase || p.Model != w.chatModel {
+	if p.Base != w.chatBase || p.Model != w.chatModel || p.Protocol != w.chatProtocol {
 		history = nil
 	}
 	history = append(history, localmodel.Message{Role: "user", Content: text})
-	w.job("模型正在回复…", func() (func(), error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	if w.busy {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	w.cancelReply = cancel
+	w.partial = ""
+	w.verified = modelPrefs{}
+	w.job("等待模型回复…", func() (func(), error) {
 		defer cancel()
-		reply, err := localmodel.Chat(ctx, p.Base, p.Model, history)
+		stream := localmodel.StreamChat
+		if p.Protocol == openAIProtocol {
+			stream = localmodel.OpenAIStreamChat
+		}
+		var partial strings.Builder
+		var last time.Time
+		reply, err := stream(ctx, p.Base, p.Model, history, func(piece string) {
+			partial.WriteString(piece)
+			if time.Since(last) < 50*time.Millisecond {
+				return
+			}
+			last = time.Now()
+			snapshot := partial.String()
+			w.win.Update(func() { w.partial = snapshot; w.notice = "正在接收回复…" })
+		})
 		if err != nil {
-			return nil, err
+			return func() { w.cancelReply = nil; w.partial = "" }, err
 		}
 		saveErr := savePrefs(p)
 		return func() {
 			w.messages = append(history, localmodel.Message{Role: "assistant", Content: reply})
 			w.chatBase = p.Base
 			w.chatModel = p.Model
+			w.verified = p
+			w.chatProtocol = p.Protocol
+			w.cancelReply = nil
+			w.partial = ""
 			w.draft = ""
 		}, saveErr
 	})
@@ -136,6 +183,10 @@ func card(c *ui.Context, title string, body func()) {
 }
 func (w *window) home(c *ui.Context) {
 	s := w.state
+	if runtime.GOOS == "windows" {
+		w.wslView(c)
+		return
+	}
 	if !officialChannel {
 		card(c, "平台支持", func() {
 			if w.path != "" {
@@ -207,15 +258,22 @@ func (w *window) home(c *ui.Context) {
 }
 func (w *window) chat(c *ui.Context) {
 	card(c, "模型连接", func() {
+		ui.Select(c.Key("protocol"), &w.prefs.Protocol, []string{anthropicProtocol, openAIProtocol}).Label("接口协议").FillWidth().Disabled(w.busy)
 		ui.TextInput(c.Key("endpoint"), &w.prefs.Base).Label("本地 API 地址").Placeholder("http://127.0.0.1:3425").FillWidth().Disabled(w.busy)
 		ui.Row(c).Gap(8).Children(func() {
-			if w.catalogBase == w.prefs.Base && len(w.models) > 0 {
+			if w.catalogBase == w.prefs.Base && w.catalogProtocol == w.prefs.Protocol && len(w.models) > 0 {
 				ui.Select(c.Key("model-list"), &w.prefs.Model, w.models).Grow(1).Disabled(w.busy)
 			} else {
 				ui.TextInput(c.Key("model-id"), &w.prefs.Model).Placeholder("模型 ID").Label("模型 ID").Grow(1).Disabled(w.busy)
 			}
 			ui.Button(c, "获取模型目录").Disabled(w.busy).OnClick(w.modelsAction)
 		})
+		if w.catalogBase == w.prefs.Base && w.catalogProtocol == w.prefs.Protocol && len(w.models) > 0 {
+			ui.Text(c, fmt.Sprintf("目录已连接 · %d 个模型", len(w.models))).FontSize(12)
+		}
+		if w.verified.Model != "" && w.verified == w.prefs {
+			ui.Text(c, "模型回复已验证 · "+w.prefs.Model).FontSize(12)
+		}
 	})
 	card(c, "本地对话", func() {
 		if len(w.messages) == 0 {
@@ -233,6 +291,12 @@ func (w *window) chat(c *ui.Context) {
 				ui.Text(c, speaker).FontSize(12).Bold()
 				ui.Text(c, m.Content).FillWidth()
 			}
+		}
+		if w.cancelReply != nil {
+			if w.partial != "" {
+				ui.Text(c, w.partial).FillWidth()
+			}
+			ui.Button(c, "停止生成").OnClick(w.cancelReply)
 		}
 		ui.TextArea(c.Key("draft"), &w.draft).Label("消息").Placeholder("输入消息…").FillWidth().Height(80).Disabled(w.busy)
 		ui.PrimaryButton(c, "发送").Disabled(w.busy || w.prefs.Model == "" || strings.TrimSpace(w.draft) == "").OnClick(w.send)

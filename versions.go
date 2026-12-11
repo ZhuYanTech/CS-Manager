@@ -10,14 +10,20 @@ import (
 
 var releaseNumber = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,9}){1,2}$`)
 
+type runtimeInstall struct {
+	Distro, Version string
+	Running         *bool `json:"running"`
+}
+
 type appIdentity struct {
 	Version  string
 	CDHash   string
 	Official bool
 }
 type updateState struct {
-	DetectedPath     string `json:"detectedPath,omitempty"`
-	ChannelAvailable bool   `json:"officialChannelAvailable"`
+	WSL              []runtimeInstall `json:"wsl,omitempty"`
+	DetectedPath     string           `json:"detectedPath,omitempty"`
+	ChannelAvailable bool             `json:"officialChannelAvailable"`
 	Installed        appIdentity
 	Latest           string
 	Available        bool

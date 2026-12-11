@@ -75,10 +75,10 @@ func endpoint(base, resource string) (string, error) {
 	return u.Scheme + "://" + host + "/v1/" + resource, nil
 }
 
-func request(ctx context.Context, base, resource string, payload []byte, result any) error {
+func send(ctx context.Context, base, resource string, payload []byte, accept string) (*http.Response, error) {
 	address, err := endpoint(base, resource)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	method := http.MethodGet
 	if payload != nil {
@@ -86,18 +86,26 @@ func request(ctx context.Context, base, resource string, payload []byte, result 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := client.Do(req)
+	return client.Do(req)
+}
+
+func request(ctx context.Context, base, resource string, payload []byte, result any) error {
+	res, err := send(ctx, base, resource, payload, "application/json")
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
+	return readJSON(res, result)
+}
+
+func readJSON(res *http.Response, result any) error {
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
 		return err
@@ -143,8 +151,20 @@ func Catalog(ctx context.Context, base string) ([]string, error) {
 
 // Chat sends a non-streaming conversation and joins the returned text blocks in order.
 func Chat(ctx context.Context, base, model string, history []Message) (string, error) {
+	payload, err := chatPayload(model, history, false)
+	if err != nil {
+		return "", err
+	}
+	var reply chatReply
+	if err := request(ctx, base, "messages", payload, &reply); err != nil {
+		return "", err
+	}
+	return reply.text()
+}
+
+func chatPayload(model string, history []Message, stream bool) ([]byte, error) {
 	if !modelID.MatchString(model) || len(history) == 0 || len(history) > 1024 {
-		return "", errors.New("invalid model ID or conversation length")
+		return nil, errors.New("invalid model ID or conversation length")
 	}
 	type turn struct {
 		Role    string `json:"role"`
@@ -154,7 +174,7 @@ func Chat(ctx context.Context, base, model string, history []Message) (string, e
 	remaining := maxBody
 	for _, m := range history {
 		if (m.Role != "user" && m.Role != "assistant") || len(m.Content) > remaining || !utf8.ValidString(m.Content) {
-			return "", errors.New("invalid or oversized chat message")
+			return nil, errors.New("invalid or oversized chat message")
 		}
 		remaining -= len(m.Content)
 		turns = append(turns, turn(m))
@@ -163,19 +183,22 @@ func Chat(ctx context.Context, base, model string, history []Message) (string, e
 		Model     string `json:"model"`
 		MaxTokens int    `json:"max_tokens"`
 		Messages  []turn `json:"messages"`
-	}{model, 1024, turns})
+		Stream    bool   `json:"stream,omitempty"`
+	}{model, 1024, turns, stream})
 	if err != nil || len(payload) > maxBody {
-		return "", errors.New("cannot encode chat within request size limit")
+		return nil, errors.New("cannot encode chat within request size limit")
 	}
-	var reply struct {
-		Content []struct {
-			Type string
-			Text *string
-		}
+	return payload, nil
+}
+
+type chatReply struct {
+	Content []struct {
+		Type string
+		Text *string
 	}
-	if err := request(ctx, base, "messages", payload, &reply); err != nil {
-		return "", err
-	}
+}
+
+func (reply chatReply) text() (string, error) {
 	var text strings.Builder
 	found := false
 	for _, block := range reply.Content {

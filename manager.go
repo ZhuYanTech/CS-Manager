@@ -70,7 +70,10 @@ func upgradeManager(ctx context.Context, expected string) error {
 	return nil
 }
 
-type modelPrefs struct{ Base, Model string }
+type modelPrefs struct{ Base, Model, Protocol string }
+
+const anthropicProtocol = "Anthropic Messages"
+const openAIProtocol = "OpenAI Chat Completions"
 
 func prefsFile() string {
 	d, e := os.UserConfigDir()
@@ -87,6 +90,9 @@ func loadPrefs() modelPrefs {
 		if json.Unmarshal(b, &saved) == nil && saved.Base != "" {
 			p = saved
 		}
+	}
+	if p.Protocol != openAIProtocol {
+		p.Protocol = anthropicProtocol
 	}
 	return p
 }
@@ -132,6 +138,8 @@ func cli(args []string) error {
 	case len(args) == 1 && args[0] == "restore":
 		_, err := restoreOfficial(p)
 		return err
+	case runtime.GOOS == "windows" && len(args) == 2 && args[0] == "launch":
+		return launchOriginal(args[1])
 	case len(args) == 1 && args[0] == "launch":
 		return launchOriginal(p)
 	default:
