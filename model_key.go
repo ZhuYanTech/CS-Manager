@@ -26,17 +26,3 @@ func (k *sessionKey) field(c *ui.Context, name string, busy bool) ui.Element {
 		OnPaste(func(s string) bool { return strings.ContainsAny(s, "\r\n") }).
 		Grow(1).MinWidth(0).Disabled(busy)
 }
-
-func (w *window) resetDiagnostics() {
-	w.catalogBase, w.models, w.verified = "", nil, modelPrefs{}
-	w.notice, w.messages, w.partial = "", nil, ""
-}
-
-func (w *window) diagnosticCredentials() localmodel.APIKey {
-	key := w.diagnosticKey.APIKey
-	key.Mode = localmodel.XAPIKey
-	if w.prefs.Protocol == openAIProtocol {
-		key.Mode = localmodel.Bearer
-	}
-	return key
-}

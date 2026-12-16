@@ -57,6 +57,7 @@ func TestManagerKeyStorageUpgrade(t *testing.T) {
 		{4, workspaceBundleName, "", true, false},
 		{4, "Claude Science.app", digest, false, false},
 		{4, workspaceBundleName, digest, false, false},
+		{5, workspaceBundleName, "", true, false},
 		{escapeRuntimeRevision, workspaceBundleName, "", true, true},
 		{escapeRuntimeRevision + 1, workspaceBundleName, "", false, false},
 	} {

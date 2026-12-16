@@ -70,65 +70,6 @@ func upgradeManager(ctx context.Context, expected string) error {
 	return nil
 }
 
-type modelPrefs struct{ Base, Model, Protocol string }
-type escapePrefs struct{ Base, Model, Source string }
-
-// Workspace state describes the verified candidate, independently of unsaved edits.
-type workspaceState struct {
-	Port       int
-	Configured bool
-	Running    bool
-	Unknown    bool
-	Model      string
-}
-
-const anthropicProtocol = "Anthropic Messages"
-const openAIProtocol = "OpenAI Chat Completions"
-
-func prefsFile() string {
-	d, e := os.UserConfigDir()
-	if e != nil {
-		return ""
-	}
-	return filepath.Join(d, "CS Manager", "models.json")
-}
-func loadPrefs() modelPrefs {
-	p := modelPrefs{Base: "http://127.0.0.1:3425"}
-	b, err := os.ReadFile(prefsFile())
-	if err == nil && len(b) < 4096 {
-		var saved modelPrefs
-		if json.Unmarshal(b, &saved) == nil && saved.Base != "" {
-			p = saved
-		}
-	}
-	if p.Protocol != openAIProtocol {
-		p.Protocol = anthropicProtocol
-	}
-	return p
-}
-func savePrefs(p modelPrefs) error {
-	file := prefsFile()
-	if file == "" {
-		return errors.New("无法定位设置目录")
-	}
-	d := filepath.Dir(file)
-	if err := os.MkdirAll(d, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(d, ".models-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(p); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), file)
-}
 func cli(args []string) error {
 	ctx := context.Background()
 	p := installedPath()

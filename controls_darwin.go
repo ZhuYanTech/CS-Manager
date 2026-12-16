@@ -31,7 +31,7 @@ func iconButton(c *ui.Context, label string, icon *ui.SVG, primary bool) ui.Elem
 func (w *window) modeSelector(c *ui.Context) {
 	t := c.Theme()
 	mode := ui.SegmentedBase(c.Key("workspace-mode"), &w.workspaceMode, 2)
-	mode.Track.Label("启动模式").Disabled(w.busy).Radius(9).Padding(3).Gap(2).
+	mode.Track.Label("启动模式").Disabled(w.homeTask.busy()).Radius(9).Padding(3).Gap(2).
 		Background(t.Text.Alpha(.075)).Children(func() {
 		for i, label := range []string{officialWorkspace, localWorkspace} {
 			item := mode.Segment(i).Label(label).Padding(6, 12).Radius(7).TextColor(t.TextMuted)
@@ -45,9 +45,13 @@ func (w *window) modeSelector(c *ui.Context) {
 		}
 	})
 	if mode.Track.FillEqually().Width(212).Changed() {
-		w.confirm, w.notice = "", ""
-		if w.workspaceMode == localWorkspaceMode && w.path != "" {
-			w.selectSource()
-		}
+		w.setMode(w.workspaceMode)
+	}
+}
+
+func (w *window) setMode(mode int) {
+	w.workspaceMode, w.homeTask = mode, activity{}
+	if mode == localWorkspaceMode && w.path != "" {
+		w.selectSource()
 	}
 }

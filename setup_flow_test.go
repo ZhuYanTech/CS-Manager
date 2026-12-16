@@ -53,7 +53,7 @@ func TestWSLOnboardingActions(t *testing.T) {
 	if err := screen.Click("停止 CS 后台"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := screen.AccessByRole(ui.RoleButton, "确认停止"); !ok || w.busy {
+	if _, ok := screen.AccessByRole(ui.RoleButton, "确认停止"); !ok || w.homeTask.busy() {
 		t.Fatal("stop confirmation missing")
 	}
 }

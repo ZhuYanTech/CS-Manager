@@ -18,8 +18,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const officialChannel = false
-
 func managedCLI() (string, error) {
 	d := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(d) {
@@ -73,7 +71,7 @@ func linuxInfo() linuxHost {
 	}
 	return s
 }
-func checkOfficial(ctx context.Context, app string) (updateState, error) {
+func linuxStatus(ctx context.Context, app, latest string) updateState {
 	s := updateState{DetectedPath: app, ChannelAvailable: runtime.GOARCH == "amd64"}
 	host := linuxInfo()
 	s.Linux = &host
@@ -88,21 +86,32 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 			host.RuntimeError = e.Error()
 		}
 	}
+	if latest != "" {
+		s.setLinuxRelease(latest)
+	}
+	return s
+}
+
+func (s *updateState) setLinuxRelease(version string) {
+	s.Latest = version
+	if s.DetectedPath == "" {
+		s.Available = true
+	} else if s.Installed.Version != "" {
+		cmp, e := compareVersions(version, s.Installed.Version)
+		s.Available = e == nil && cmp > 0
+	}
+}
+
+func checkOfficial(ctx context.Context, app string) (updateState, error) {
+	s := linuxStatus(ctx, app, "")
 	if !s.ChannelAvailable {
 		return s, nil
 	}
-	r, e := linuxrelease.Latest(ctx)
-	if e != nil {
-		return s, e
+	r, err := linuxrelease.Latest(ctx)
+	if err == nil {
+		s.setLinuxRelease(r.Version)
 	}
-	s.Latest = r.Version
-	if app == "" {
-		s.Available = true
-	} else if s.Installed.Version != "" {
-		cmp, e := compareVersions(r.Version, s.Installed.Version)
-		s.Available = e == nil && cmp > 0
-	}
-	return s, nil
+	return s, err
 }
 func ensureDeps(ctx context.Context) error {
 	h := linuxInfo()

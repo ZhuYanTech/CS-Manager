@@ -21,7 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const officialChannel = true
 const releaseBase = "https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/"
 const publisher = `=identifier "com.anthropic.claudescience" and anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"`
 const maxArchive = 2 << 30
@@ -45,8 +44,6 @@ func trustedAsset(raw string) bool {
 	return len(parts) == 2 && parts[0] != "" && parts[1] == "Claude-Science-Desktop-darwin-arm64.zip"
 }
 
-// Metadata requests have their own short deadline. Allow slower connections
-// enough time to fetch the full desktop bundle on a first launch.
 var releaseHTTP = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func getRelease(ctx context.Context, address string) (*http.Response, error) {
@@ -199,13 +196,15 @@ func checkMacInstallation(ctx context.Context, app string) (updateState, error) 
 	var err error
 	s.Installed, err = identifyApp(app)
 	if err != nil {
+		s.Installed = appIdentity{}
 		return s, err
 	}
+	_, before, _ := matchingBackup(backupRoot(app), app, s.Installed, false)
+	s.backupVersion = before.Version
 	s.Running, s.DesktopRunning, err = macProcessState(app)
 	if err == nil && s.Installed.Official {
 		if cli, e := bundledCLI(app); e == nil {
-			if active, port, e := instanceEndpoint(ctx, cli); e == nil {
-				s.InstancePort = port
+			if active, e := instanceRunning(ctx, cli); e == nil {
 				s.LocalRunning = &active
 				s.Running = s.Running || active
 			}
@@ -307,14 +306,25 @@ func validateArchive(file string) error {
 	return nil
 }
 
-func withUpdateLock(app string, work func(string) error) error {
-	root := filepath.Join(filepath.Dir(app), ".cs-manager-backups")
-	if err := os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
-		return err
-	}
+func backupRoot(app string) string {
+	return filepath.Join(filepath.Dir(app), ".cs-manager-backups")
+}
+
+func checkBackupRoot(root string) error {
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
 		return errors.New("备份目录所有者或权限异常")
+	}
+	return nil
+}
+
+func withUpdateLock(app string, work func(string) error) error {
+	root := backupRoot(app)
+	if err := os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	if err := checkBackupRoot(root); err != nil {
+		return err
 	}
 	d, err := os.Open(root)
 	if err != nil {
@@ -419,6 +429,49 @@ func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing 
 	})
 	return backup, err
 }
+
+// Discovery only reads receipts. Restoring also verifies the actual app under
+// the update lock and skips damaged copies before swapApps checks both again.
+func matchingBackup(root, app string, current appIdentity, verify bool) (string, appIdentity, error) {
+	if err := checkBackupRoot(root); err != nil {
+		return "", appIdentity{}, err
+	}
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return "", appIdentity{}, err
+	}
+	for _, entry := range slices.Backward(dirs) {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		file := filepath.Join(dir, "receipt.json")
+		if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+			continue
+		}
+		b, err := os.ReadFile(file)
+		var r exchangeReceipt
+		if err != nil || json.Unmarshal(b, &r) != nil || r.After != current || r.Before.CDHash == "" || !releaseNumber.MatchString(r.Before.Version) {
+			continue
+		}
+		// Legacy receipts were only issued for the canonical filename.
+		if r.Target != "" && r.Target != app || r.Target == "" && filepath.Base(app) != "Claude Science.app" {
+			continue
+		}
+		saved := filepath.Join(dir, "Claude Science.app")
+		if info, err := os.Lstat(saved); err != nil || !info.IsDir() {
+			continue
+		}
+		if verify {
+			if actual, err := identifyApp(saved); err != nil || actual != r.Before {
+				continue
+			}
+		}
+		return saved, r.Before, nil
+	}
+	return "", appIdentity{}, errors.New("没有与当前安装匹配的更新备份")
+}
+
 func restoreOfficial(app string) (string, error) {
 	var version string
 	err := requireStopped(app)
@@ -430,34 +483,12 @@ func restoreOfficial(app string) (string, error) {
 		if err != nil {
 			return err
 		}
-		dirs, err := os.ReadDir(root)
+		saved, before, err := matchingBackup(root, app, current, true)
 		if err != nil {
 			return err
 		}
-		slices.Reverse(dirs)
-		for _, entry := range dirs {
-			if !entry.IsDir() {
-				continue
-			}
-			dir := filepath.Join(root, entry.Name())
-			b, err := os.ReadFile(filepath.Join(dir, "receipt.json"))
-			var r exchangeReceipt
-			if err != nil || json.Unmarshal(b, &r) != nil || r.After != current {
-				continue
-			}
-			// Legacy receipts were only issued for the canonical filename.
-			if r.Target != "" && r.Target != app || r.Target == "" && filepath.Base(app) != "Claude Science.app" {
-				continue
-			}
-			saved := filepath.Join(dir, "Claude Science.app")
-			actual, err := identifyApp(saved)
-			if err != nil || actual != r.Before {
-				continue
-			}
-			version = r.Before.Version
-			return swapApps(app, saved, current, r.Before)
-		}
-		return errors.New("没有与当前安装匹配的更新备份")
+		version = before.Version
+		return swapApps(app, saved, current, before)
 	})
 	return version, err
 }
@@ -473,5 +504,12 @@ func installedPath() string {
 	return paths[0]
 }
 func launchOriginal(app string) error {
-	return localInstanceAction(context.Background(), app, "launch-local")
+	id, err := identifyApp(app)
+	if err != nil {
+		return err
+	}
+	if !id.Official {
+		return errors.New("当前安装使用本地签名。启动原版需要先安装官方签名的 Claude Science。")
+	}
+	return exec.Command("/usr/bin/open", app).Run()
 }

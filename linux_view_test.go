@@ -18,13 +18,23 @@ func TestLinuxControls(t *testing.T) {
 	w.state.Linux.Active = &active
 	s = ui.NewTester(w.linuxView, 720, 700)
 	b, ok = s.AccessByRole(ui.RoleButton, "更新官方 CS")
-	if !ok || !b.Disabled {
+	if ok {
 		t.Fatal("update while running")
 	}
 	if e := s.Click("停止 CS 后台"); e != nil {
 		t.Fatal(e)
 	}
-	if _, ok = s.AccessByRole(ui.RoleButton, "确认执行"); !ok || w.busy {
+	if _, ok = s.AccessByRole(ui.RoleButton, "确认停止"); !ok || w.homeTask.busy() {
 		t.Fatal("must confirm stop")
+	}
+	s.Key(0, ui.KeyEnter)
+	if w.confirm != "" || w.homeTask.busy() {
+		t.Fatal("Enter should cancel by default")
+	}
+	active, w.state.Running = false, false
+	w.state.Latest = "1.1.0"
+	s.Frame()
+	if s.HasText("停止 CS 后台") || !s.HasText("更新官方 CS") {
+		t.Fatal(s.Texts())
 	}
 }

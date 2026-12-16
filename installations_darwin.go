@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,15 +18,28 @@ type macBuild struct {
 	id   appIdentity
 }
 type macLauncher struct {
+	workspaces              map[string]*mygo.Window
+	escape, escapeSaved     escapePrefs
+	escapeState             workspaceState
+	escapeModels            []string
+	escapeCatalogBase       string
+	workspaceMode           int
+	modelKey                sessionKey
 	builds                  []macBuild
 	defaultApp              string
 	extraApps               []string
 	feedPending, feedFailed bool
 	feedGeneration          uint64
 	otherRunning            string
-	web                     [2]bool
 	probing                 bool
 	generation              uint64
+}
+
+type escapePrefs struct{ Base, Model, Source string }
+
+type workspaceState struct {
+	Configured, Running, Unknown bool
+	Model                        string
 }
 
 var listMacApps = mygo.Shell.InstalledApps
@@ -121,9 +135,6 @@ func scanMac(ctx context.Context, preferred string, extra []string) (macScan, er
 }
 func (w *window) applyScan(scan macScan) {
 	w.generation++
-	if scan.path != w.path || scan.state.InstancePort != w.state.InstancePort {
-		w.web[officialWorkspaceMode] = false
-	}
 	w.path, w.builds, w.otherRunning, w.defaultApp = scan.path, scan.builds, scan.other, scan.defaultApp
 	w.state = scan.state
 	w.ready = true
@@ -134,7 +145,7 @@ func (w *window) applyScan(scan macScan) {
 func (w *window) scanInstallations(preferred string) {
 	extra := slices.Clone(w.extraApps)
 	switching := preferred != w.path
-	w.job("正在检测已安装的 Claude Science…", func() (func(), error) {
+	w.job(&w.homeTask, reading, "正在检测已安装的 Claude Science…", func() (func(), error) {
 		scan, err := scanMac(context.Background(), preferred, extra)
 		return func() {
 			latest := w.state.Latest
@@ -173,7 +184,7 @@ func (w *window) checkLatestOnOpen() {
 
 func (w *window) changeMacInstall(action string) {
 	path, latest, before, extra := w.path, w.state.Latest, w.state.Installed, slices.Clone(w.extraApps)
-	w.job("正在校验并安装 Claude Science…", func() (func(), error) {
+	w.job(&w.homeTask, changing, "正在校验并安装 Claude Science…", func() (func(), error) {
 		ctx := context.Background()
 		var err error
 		if before.Version != "" {
@@ -195,14 +206,14 @@ func (w *window) changeMacInstall(action string) {
 				w.applyScan(scan)
 			}
 			if err == nil && check == nil {
-				w.notice = "已安装 Claude Science " + w.state.Installed.Version
+				w.homeTask.notice = "已安装 Claude Science " + w.state.Installed.Version
 				if action == "restore" {
-					w.notice = "已恢复 Claude Science " + w.state.Installed.Version
+					w.homeTask.notice = "已恢复 Claude Science " + w.state.Installed.Version
 				}
 			}
 			w.checkLatestOnOpen()
 			w.probeLauncher()
-		}, firstErr(err, check)
+		}, cmp.Or(err, check)
 	})
 }
 

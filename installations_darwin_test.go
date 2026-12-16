@@ -55,7 +55,7 @@ func TestInventoryUsesVerifiedBundlePaths(t *testing.T) {
 	}
 }
 
-func TestEachLauncherLocksOnlyItsOpenEntry(t *testing.T) {
+func TestBrowserRemainsAvailableWhileRunning(t *testing.T) {
 	const path = "/Applications/Claude Science.app"
 	p := escapePrefs{Base: "http://127.0.0.1:3000", Model: "test-model"}
 	running := true
@@ -64,23 +64,24 @@ func TestEachLauncherLocksOnlyItsOpenEntry(t *testing.T) {
 			state:       updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: path, LocalRunning: &running},
 			escapeState: workspaceState{Running: true, Configured: true}}
 		screen := ui.NewTester(w.view, 690, 448)
-		for _, pair := range [][2]bool{{false, false}, {true, false}, {true, true}, {false, true}, {false, false}} {
-			w.state.DesktopRunning = mode == officialWorkspaceMode && pair[0]
+		for _, app := range []bool{false, true, false} {
+			w.state.DesktopRunning = mode == officialWorkspaceMode && app
 			w.workspaces = nil
-			if mode == localWorkspaceMode && pair[0] {
+			if mode == localWorkspaceMode && app {
 				w.workspaces = map[string]*mygo.Window{localWorkspace: new(mygo.Window)}
 			}
-			w.web[mode] = pair[1]
-			w.web[1-mode] = true
-			screen.Frame()
-			for i, labels := range [][2]string{{"启动 APP", "APP 运行中"}, {"启动网页端", "网页端运行中"}} {
-				label := labels[0]
-				if pair[i] {
-					label = labels[1]
-				}
-				a, ok := screen.AccessByRole(ui.RoleButton, label)
-				if !ok || a.Disabled != pair[i] || a.Offscreen {
-					t.Fatalf("mode=%d active=%v %s disabled=%t found=%t", mode, pair, label, a.Disabled, ok)
+			appLabel := "启动 APP"
+			if app {
+				appLabel = "APP 运行中"
+			}
+			for _, op := range []operation{idle, changing, idle} {
+				w.homeTask.operation = op
+				screen.Frame()
+				for label, disabled := range map[string]bool{appLabel: app || op != idle, "打开网页端": op != idle} {
+					a, ok := screen.AccessByRole(ui.RoleButton, label)
+					if !ok || a.Disabled != disabled || a.Offscreen {
+						t.Fatalf("mode=%d app=%t op=%d %s disabled=%t found=%t", mode, app, op, label, a.Disabled, ok)
+					}
 				}
 			}
 		}

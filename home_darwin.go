@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,9 +26,63 @@ func launchWorkspaceOnOpen(args []string) bool {
 	return len(args) == 1 && args[0] == "launch"
 }
 
+func (w *window) launchRequested() {
+	w.page = homePage
+	w.openEntry(officialWorkspaceMode, false)
+}
+
+func (w *window) checkHome() { w.scanInstallations(w.path) }
+
+func (w *window) launchMenu(item menuAction) []*mygo.MenuItem {
+	if !w.state.Installed.Official {
+		return nil
+	}
+	var items []*mygo.MenuItem
+	for mode, label := range []string{officialWorkspace, localWorkspace} {
+		prefix := ""
+		if mode == localWorkspaceMode {
+			prefix = "custom-"
+		}
+		items = append(items, &mygo.MenuItem{Label: label, Submenu: []*mygo.MenuItem{
+			item(prefix+"launch", "启动 APP", homePage, func() { w.openEntry(mode, false) }),
+			item(prefix+"web", "打开网页端", homePage, func() { w.openEntry(mode, true) }),
+		}})
+	}
+	return items
+}
+
+// Tray and launcher must agree on which backend owns each entry.
+func (w *window) openEntry(mode int, web bool) {
+	if w.homeTask.busy() || w.confirm != "" {
+		return
+	}
+	w.setMode(mode)
+	if !web && w.appOpen() {
+		if win := w.workspaces[localWorkspace]; mode == localWorkspaceMode && win != nil {
+			if win.IsMinimized() {
+				win.Restore()
+			}
+			win.Show()
+			win.Focus()
+		} else {
+			w.toast = "Claude Science APP 已在运行"
+		}
+		return
+	}
+	switch {
+	case mode == localWorkspaceMode:
+		w.doLocalWorkspace(web)
+	case web:
+		w.doMacInstance("web")
+	default:
+		w.doMacInstance("app")
+	}
+}
+
 func (w *window) refreshOnOpen() {
+	w.modelKey.Mode = localmodel.Bearer
 	launch := launchWorkspaceOnOpen(os.Args[1:])
-	w.job("正在检测本机版本和运行状态…", func() (func(), error) {
+	w.job(&w.homeTask, reading, "正在检测本机版本和运行状态…", func() (func(), error) {
 		ctx := context.Background()
 		prefs := loadEscapePrefs()
 		workspace, workspaceErr := inspectEscapePrefs(ctx, prefs)
@@ -51,22 +108,22 @@ func (w *window) refreshOnOpen() {
 			} else {
 				w.probeLauncher()
 			}
-		}, firstErr(err, workspaceErr)
+		}, cmp.Or(err, workspaceErr)
 	})
 }
 
 func (w *window) doMacInstance(action string) {
-	if w.busy || action == "app" && w.appOpen() || action == "web" && w.webOpen() {
+	if w.homeTask.busy() || action == "app" && w.appOpen() {
 		return
 	}
 	if action != "stop" && w.buildBlock() != "" {
-		w.notice = w.buildBlock()
+		w.homeTask.notice = w.buildBlock()
 		return
 	}
 	p, id, builds := w.path, w.state.Installed, slices.Clone(w.builds)
 	progress := map[string]string{"app": "正在启动 APP…", "web": "正在打开网页端…", "stop": "正在停止本地实例…"}[action]
 	w.generation++
-	w.job(progress, func() (func(), error) {
+	w.job(&w.homeTask, changing, progress, func() (func(), error) {
 		ctx := context.Background()
 		list, err := macProcessList()
 		if err != nil || otherActiveBuild(builds, p, list) != "" {
@@ -79,11 +136,7 @@ func (w *window) doMacInstance(action string) {
 		case "app":
 			err = launchMacDesktop(ctx, p)
 		case "web":
-			var target string
-			target, err = officialWorkspaceLink(ctx, p)
-			if err == nil {
-				err = openMacWeb(ctx, target, officialWorkspaceMode)
-			}
+			err = openOfficialWeb(ctx, p)
 		case "stop":
 			if _, desktop := processesAt(p, list); desktop {
 				return nil, errors.New("请先退出正在运行的 APP")
@@ -96,16 +149,8 @@ func (w *window) doMacInstance(action string) {
 				s.setLatestMacRelease(latest)
 			}
 			w.state = s
-			if err == nil {
-				if action == "web" {
-					w.web[officialWorkspaceMode] = true
-				}
-				if action == "stop" {
-					w.web[officialWorkspaceMode] = false
-				}
-			}
 			w.probeLauncher()
-		}, firstErr(err, checkErr)
+		}, cmp.Or(err, checkErr)
 	})
 }
 
@@ -115,21 +160,8 @@ var managerIconPNG []byte
 var managerIcon, _ = ui.DecodeBitmap(managerIconPNG)
 
 func (w *window) platformView(c *ui.Context) {
-	if w.page == chatPage {
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).FillWidth().Padding(12, 22).Gap(16).Children(func() {
-				ui.Button(c, "返回启动页").Disabled(w.busy).OnClick(func() {
-					w.page, w.notice = homePage, ""
-				})
-				sectionTitle(c, chatPage)
-			})
-			ui.Scroll(c.Key("diagnostic")).FillWidth().Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(0, 24, 20).Gap(12).Children(func() {
-					w.jobStatus(c)
-					w.chat(c)
-				})
-			})
-		})
+	if w.page == modelsPage || w.page == aboutPage {
+		w.sidebarView(c)
 		return
 	}
 	w.home(c)
@@ -185,19 +217,13 @@ func (w *window) confirmAction(c *ui.Context) {
 	default:
 		return
 	}
-	open := true
-	answer := ui.AlertDialog(c.Key(w.confirm), &open, title, detail, "取消", label)
-	if !open {
-		w.confirm = ""
-	}
-	if answer == 1 {
-		action()
-	}
+	w.ask(c, w.confirm, title, detail, label, action)
 }
 
 func (w *window) home(c *ui.Context) {
 	sp := spacing(c)
 	custom := w.workspaceMode == localWorkspaceMode
+	var blocked string
 	if !custom {
 		if _, h := c.Size(); h >= 530 {
 			sp.section, sp.pad, sp.gap = 24, 22, 17
@@ -212,8 +238,11 @@ func (w *window) home(c *ui.Context) {
 				w.versionPanel(c, sp)
 				if custom {
 					w.localConnectionFields(c, sp)
-				} else {
-					w.openingPanel(c, sp)
+				}
+				// Resolve a single state for both actions after processing input.
+				blocked = w.launchBlock()
+				if !custom {
+					w.openingPanel(c, sp, blocked != "")
 				}
 				w.managerRow(c)
 			})
@@ -221,33 +250,31 @@ func (w *window) home(c *ui.Context) {
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Shrink(0).Background(launchPaper(c)).Justify(ui.Center).Children(func() {
 			ui.Row(c).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(10).Children(func() {
-				detail := w.launchBlock()
+				detail := blocked
 				if detail == "" {
-					detail = "请选择打开方式"
-					if w.backendRunning() {
-						detail = "后台运行中，关闭窗口后仍可继续使用"
-					}
-					if w.appOpen() && w.webOpen() {
-						detail = "APP 和网页端均已打开"
-					}
-					if w.appOpen() && !w.webOpen() && !custom {
-						detail = "APP 运行中，退出后可再次启动"
+					switch {
+					case w.appOpen():
+						detail = "APP 运行中，可同时打开网页端"
+					case w.backendRunning():
+						detail = "后台运行中，可随时打开网页端"
+					default:
+						detail = "APP 和网页端可同时使用"
 					}
 				}
 				w.launchMessage(c, detail)
 				if w.backendRunning() {
 					if custom {
-						ui.Button(c, "停止后台").Disabled(w.busy).OnClick(func() { w.confirm = "stop-workspace" })
-					} else {
-						ui.Button(c, "停止本地实例").Disabled(w.busy || w.appOpen()).OnClick(func() { w.confirm = "stop-local" })
+						ui.Button(c, "停止后台").Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "stop-workspace" })
+					} else if !w.appOpen() {
+						ui.Button(c, "停止本地实例").Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "stop-local" })
 					}
 				}
 				if custom {
 					if w.escapeState.Unknown {
-						ui.Button(c, "刷新状态").Disabled(w.busy).OnClick(w.refreshLocalWorkspace)
+						ui.Button(c, "刷新状态").Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
 					}
-					w.launchButton(c, false, false)
-					w.launchButton(c, true, false)
+					w.launchButton(c, false, blocked != "")
+					w.launchButton(c, true, blocked != "" && !w.canVisitWorkspace())
 				}
 			})
 		})
@@ -270,7 +297,7 @@ func (w *window) launchHeader(c *ui.Context, sp launchSpacing) {
 	hint := "使用 Claude 账号与官方模型"
 	status, color := "未启动", t.TextMuted
 	switch {
-	case w.appOpen() || w.webOpen():
+	case w.appOpen():
 		status, color = "运行中", t.Success
 	case w.backendRunning():
 		status, color = "后台运行中", t.Success
@@ -308,11 +335,14 @@ func (w *window) launchHeader(c *ui.Context, sp launchSpacing) {
 func (w *window) launchMessage(c *ui.Context, detail string) {
 	t := c.Theme()
 	color := t.TextMuted
-	if w.notice != "" {
-		detail = w.notice
+	if w.homeTask.notice != "" {
+		detail = w.homeTask.notice
 		color = t.Text
+		if w.homeTask.failed {
+			color = t.Danger.Mix(t.Text, .2)
+		}
 	}
-	if w.busy {
+	if w.homeTask.busy() {
 		ui.Spinner(c).Size(14, 14).Shrink(0)
 	}
 	ui.Text(c, detail).Role(ui.RoleStatus).TextColor(color).Grow(1).MinWidth(0).MaxLines(2).Tooltip(detail)
@@ -363,7 +393,7 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 				if i := w.selectedBuild(); i >= 0 && len(w.builds) > 1 {
 					labels := w.buildLabels()
 					label := labels[i]
-					if ui.Select(c.Key("version-select"), &label, labels).Label("选择启动版本").Width(115).MinWidth(0).Tooltip(s.DetectedPath).Disabled(w.busy).Changed() {
+					if ui.Select(c.Key("version-select"), &label, labels).Label("选择启动版本").Width(115).MinWidth(0).Tooltip(s.DetectedPath).Disabled(w.homeTask.busy()).Changed() {
 						if idx := slices.Index(labels, label); idx >= 0 {
 							w.scanInstallations(w.builds[idx].path)
 						}
@@ -378,14 +408,14 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 				ui.Text(c, badge).TextColor(color).MinWidth(0).SingleLine().FontSize(t.Rem(.94)).Tooltip(badge)
 			}
 			ui.Spacer(c)
-			iconButton(c.Key("check"), "检查版本", reloadIcon, false).Disabled(w.busy).OnClick(func() { w.scanInstallations(w.path) })
-			ui.Button(c.Key("workspace-source"), "选择应用…").Disabled(w.busy).OnClick(w.pickEscapeSource)
+			iconButton(c.Key("check"), "检查版本", reloadIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.scanInstallations(w.path) })
+			ui.Button(c.Key("workspace-source"), "选择应用…").Disabled(w.homeTask.busy()).OnClick(w.pickEscapeSource)
 			if missing || installed && s.Available {
 				label := "升级安装"
 				if missing || !s.Installed.Official {
 					label = "安装官方版"
 				}
-				ui.PrimaryButton(c.Key("install"), label).Disabled(w.busy || s.Running).OnClick(func() {
+				ui.PrimaryButton(c.Key("install"), label).Disabled(w.homeTask.busy() || s.Running).OnClick(func() {
 					if missing {
 						w.changeMacInstall("install")
 					} else {
@@ -405,7 +435,9 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 	})
 }
 func (w *window) restoreButton(c *ui.Context) {
-	ui.Button(c.Key("restore"), "恢复上次安装").Disabled(w.busy || w.state.Running).OnClick(func() { w.confirm = "restore" })
+	if w.state.backupVersion != "" && !w.state.Running {
+		ui.Button(c.Key("restore"), "恢复上次安装").Tooltip("恢复到 " + w.state.backupVersion).Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "restore" })
+	}
 }
 func (w *window) managerRow(c *ui.Context) {
 	t := c.Theme()
@@ -421,18 +453,25 @@ func (w *window) managerRow(c *ui.Context) {
 			if w.state.Installed.Version != "" {
 				w.restoreButton(c)
 			}
-			ui.Button(c, chatPage).Disabled(w.busy).OnClick(func() { w.page, w.notice = chatPage, "" })
 		}
-		w.managerUpdateActions(c)
+		ui.Button(c, modelsPage).OnClick(func() { w.page = modelsPage })
+		if w.npmAvailable {
+			ui.Button(c, "查看更新").OnClick(func() { w.page = aboutPage })
+		} else {
+			ui.Button(c, "检查管理器更新").Disabled(w.managerTask.busy()).OnClick(func() {
+				w.page = aboutPage
+				w.checkManager()
+			})
+		}
 	})
 }
-func (w *window) openingPanel(c *ui.Context, sp launchSpacing) {
+func (w *window) openingPanel(c *ui.Context, sp launchSpacing, blocked bool) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Gap(sp.section).Children(func() {
 		for _, web := range []bool{false, true} {
 			title, description, icon, active := "桌面 APP", "使用所选版本的原生应用", desktopIcon, w.appOpen()
 			if web {
-				title, description, icon, active = "网页端", "在 Ego Lite 中打开本地服务", browserIcon, w.webOpen()
+				title, description, icon, active = "网页端", "在系统默认浏览器中打开工作区", browserIcon, false
 			}
 			card := launchGroup(c).Grow(1).MinWidth(0).Padding(sp.pad+2, 18).Gap(sp.gap + 3)
 			if active {
@@ -442,45 +481,34 @@ func (w *window) openingPanel(c *ui.Context, sp launchSpacing) {
 				ui.Row(c).Gap(8).FillWidth().Children(func() {
 					ui.Icon(c, icon).FontSize(t.Rem(1.6)).TextColor(t.Accent)
 					ui.Text(c, title).FontSize(t.Rem(1.16)).FontWeight(650)
-					ui.Spacer(c)
-					if active {
-						ui.Badge(c, "已打开").Background(t.Success.Alpha(.15)).TextColor(t.Success).Role(ui.RoleStatus)
-					}
 				})
 				ui.Text(c, description).FillWidth().SingleLine().TextColor(t.TextMuted)
-				w.launchButton(c, web, true)
+				w.launchButton(c, web, blocked)
 			})
 		}
 	})
 }
-func (w *window) launchButton(c *ui.Context, web, wide bool) {
+func (w *window) launchButton(c *ui.Context, web, blocked bool) {
 	label, icon, key, active := "启动 APP", playIcon, "workspace-window", w.appOpen()
 	if web {
-		label, icon, key, active = "启动网页端", browserIcon, "workspace-browser", w.webOpen()
-	}
-	if active {
-		label = "APP 运行中"
-		if web {
-			label = "网页端运行中"
+		label, icon, key, active = "启动网页端", browserIcon, "workspace-browser", false
+		if w.backendRunning() || w.appOpen() {
+			label = "打开网页端"
 		}
-		icon = checkIcon
+	} else if active {
+		label, icon = "APP 运行中", checkIcon
 	}
-	btn := iconButton(c.Key(key), label, icon, !web && !active).Height(35).Disabled(w.busy || active || w.launchBlock() != "")
-	if wide {
+	btn := iconButton(c.Key(key), label, icon, !web && !active).Height(35).Disabled(w.homeTask.busy() || active || blocked)
+	if web {
+		btn.Tooltip("使用系统默认浏览器打开工作区")
+	}
+	if w.workspaceMode == officialWorkspaceMode {
 		btn.FillWidth()
 	} else {
 		btn.MinWidth(110)
 	}
 	if active {
-		btn.TextColor(c.Theme().Success).Background(c.Theme().Success.Alpha(.13))
+		btn.DimDisabled(false).TextColor(c.Theme().Success).Background(c.Theme().Success.Alpha(.13))
 	}
-	btn.OnClick(func() {
-		if w.workspaceMode == localWorkspaceMode {
-			w.doLocalWorkspace(web)
-		} else if web {
-			w.doMacInstance("web")
-		} else {
-			w.doMacInstance("app")
-		}
-	})
+	btn.OnClick(func() { w.openEntry(w.workspaceMode, web) })
 }

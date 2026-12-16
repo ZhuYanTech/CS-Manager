@@ -211,5 +211,3 @@ def patch_connectors(text, entry):
             .replace(anchors[0], 'function kd(){const connectorLocalMode=useConnectorAuth()?.api_mode===!0;const t=')
             .replace(anchors[1], 'e.jsx(Nd,{health:r,localMode:connectorLocalMode})')
             .replace(anchors[2], GUARD))
-
-

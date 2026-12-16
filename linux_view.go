@@ -2,121 +2,112 @@ package main
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func (w *window) doLinux(action string) {
 	p, v := w.path, w.state.Latest
 	label := "正在核对 CS 服务状态…"
-	if action == "install" {
+	switch action {
+	case "install":
 		label = "正在检查依赖、下载并校验官方 CS…"
+	case "deps":
+		label = "正在安装系统依赖…"
+	case "stop":
+		label = "正在停止 CS 后台…"
+	case "launch", "start":
+		label = "正在启动 CS…"
 	}
-	w.job(label, func() (func(), error) {
+	w.job(&w.homeTask, changing, label, func() (func(), error) {
 		var err error
-		var msg string
-		switch action {
-		case "install":
+		if action == "install" {
 			_, err = installOfficial(context.Background(), p, v)
-			msg = "已安装官方 CS " + v + "，可以启动工作区。"
-		case "stop":
+		} else {
 			err = linuxAction(action, p)
-			msg = "已确认 CS 后台停止。"
-		case "launch":
-			err = linuxAction(action, p)
-			msg = "已请求打开默认浏览器，请在页面中登录并选择项目。"
-		case "deps":
-			err = linuxAction(action, p)
-			msg = "运行依赖已就绪。"
-		case "start":
-			err = linuxAction(action, p)
-			msg = "CS 后台已启动。"
 		}
+		// Starting or stopping a service only needs a local status check.
 		next := installedPath()
-		s, checkErr := checkOfficial(context.Background(), next)
-		return func() { w.state = s; w.path = next; w.ready = checkErr == nil; w.notice = msg }, firstErr(err, checkErr)
+		s := linuxStatus(context.Background(), next, v)
+		return func() {
+			w.state, w.path = s, next
+			if action == "launch" {
+				w.homeTask.notice = "请在浏览器中登录并选择项目。"
+			}
+		}, err
 	})
 }
+
 func (w *window) linuxView(c *ui.Context) {
+	w.homeHeader(c, "刷新状态")
 	s := w.state
 	h := s.Linux
 	if h == nil {
-		ui.Text(c, "正在检测 Linux 环境…")
 		return
 	}
-	card(c, h.Distro, func() {
-		if w.path == "" {
-			ui.Text(c, "尚未安装 Claude Science")
-		} else {
-			ui.Text(c, "本机 CS   "+s.Installed.Version).Bold()
-			ui.Text(c, w.path).FontSize(12)
+	busy, installed := w.homeTask.busy(), w.path != ""
+	active := h.Active != nil && *h.Active
+	canInstall := w.ready && s.ChannelAvailable && s.Available && !s.Running && (!installed || h.Active != nil && !active)
+	title, detail := "尚未安装", h.Distro
+	if installed {
+		title, detail = "已安装 CS "+s.Installed.Version, serviceStatus(h.Active)
+		if s.Installed.Version == "" {
+			title = "无法识别本机版本"
 		}
-		if s.Latest != "" {
-			ui.Text(c, "官方最新版本   "+s.Latest)
-		}
-		if h.SandboxIssue != "" {
-			ui.Text(c, h.SandboxIssue).FillWidth()
-		}
-		if h.RuntimeError != "" {
-			ui.Text(c, h.RuntimeError).FillWidth()
-		}
-		if len(h.Missing) > 0 {
-			ui.Text(c, "需要安装或升级："+strings.Join(h.Missing, "、")).FillWidth()
-			if h.ID == "ubuntu" || h.ID == "debian" {
-				ui.Button(c, "安装系统依赖").Disabled(w.busy).OnClick(func() { w.doLinux("deps") })
-			} else {
-				ui.Text(c, "请通过本发行版的包管理器安装上述依赖，再刷新状态。").FillWidth()
-			}
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, "刷新状态").Disabled(w.busy).OnClick(w.refresh)
-			if s.ChannelAvailable {
-				label := "安装官方 CS"
-				if w.path != "" {
-					label = "更新官方 CS"
-				}
-				ui.PrimaryButton(c, label).Disabled(w.busy || !w.ready || !s.Available || s.Running || (w.path != "" && h.Active == nil)).OnClick(func() { w.confirm = "linux-install" })
-			}
-		})
-		if w.confirm == "linux-install" {
-			ui.Text(c, "将从官方发布源下载到当前用户的 CS Manager 目录，核验 SHA-256。缺少系统依赖时会单独申请授权。").FillWidth()
-			w.linuxConfirm(c, "install")
-		}
-	})
-	card(c, "科研工作区", func() {
-		status := "后台状态待确认"
-		if h.Active != nil {
-			if *h.Active {
-				status = "后台运行中"
-			} else {
-				status = "后台已停止"
-			}
-		}
-		if w.path != "" {
-			ui.Text(c, status)
-		}
-		if h.Desktop {
-			ui.Text(c, "启动后会在默认浏览器打开工作区。按页面提示登录，选择项目。关闭浏览器后后台仍可能运行。").FillWidth()
-		} else {
-			ui.Text(c, "当前没有图形桌面。可以只启动后台，并用 cs-manager stop 停止服务。").FillWidth()
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			a, l := "start", "启动后台"
+	} else if !s.ChannelAvailable {
+		detail = "官方发布源目前只提供 Linux x64 版本。"
+	}
+	summary(c, title, detail, func() {
+		switch {
+		case !installed && canInstall:
+			ui.PrimaryButton(c.Key("install"), "安装官方 CS").Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
+		case installed && h.Active != nil && h.SandboxIssue == "" && len(h.Missing) == 0:
 			if h.Desktop {
-				a, l = "launch", "打开浏览器工作区"
+				ui.PrimaryButton(c.Key("launch"), "打开浏览器工作区").Disabled(busy).OnClick(func() { w.doLinux("launch") })
+			} else if !active {
+				ui.PrimaryButton(c.Key("start"), "启动后台").Disabled(busy).OnClick(func() { w.doLinux("start") })
 			}
-			ui.PrimaryButton(c, l).Disabled(w.busy || w.path == "" || h.Active == nil || h.SandboxIssue != "" || len(h.Missing) > 0).OnClick(func() { w.doLinux(a) })
-			ui.Button(c, "停止 CS 后台").Disabled(w.busy || h.Active == nil || !*h.Active).OnClick(func() { w.confirm = "linux-stop" })
-		})
-		if w.confirm == "linux-stop" {
-			ui.Text(c, "停止服务可能中断任务，请先保存工作。").FillWidth()
-			w.linuxConfirm(c, "stop")
 		}
 	})
-}
-func (w *window) linuxConfirm(c *ui.Context, action string) {
-	ui.Row(c).Gap(8).Children(func() {
-		ui.Button(c, "返回").OnClick(func() { w.confirm = "" })
-		ui.Button(c, "确认执行").OnClick(func() { w.doLinux(action) })
-	})
+	if installed {
+		detailRow(c, "运行环境", h.Distro, func() {
+			if active {
+				ui.Button(c.Key("stop"), "停止 CS 后台").Disabled(busy).OnClick(func() { w.confirm = "linux-stop" })
+			}
+		})
+		detailRow(c, "安装位置", w.path, nil)
+	}
+	if s.Latest != "" {
+		version := s.Latest
+		if s.Available && active {
+			version += "，停止后台后可更新"
+		}
+		detailRow(c, "官方版本", version, func() {
+			if installed && canInstall {
+				ui.Button(c.Key("update"), "更新官方 CS").Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
+			}
+		})
+	}
+	for _, issue := range []string{h.SandboxIssue, h.RuntimeError} {
+		if issue != "" {
+			ui.Text(c, issue).FillWidth().Selectable().Role(ui.RoleAlert)
+		}
+	}
+	if len(h.Missing) > 0 {
+		detailRow(c, "缺少依赖", strings.Join(h.Missing, "、"), func() {
+			if installed && (h.ID == "ubuntu" || h.ID == "debian") {
+				ui.Button(c.Key("deps"), "安装系统依赖").Disabled(busy).OnClick(func() { w.doLinux("deps") })
+			}
+		})
+		if h.ID != "ubuntu" && h.ID != "debian" {
+			ui.Text(c, "请用系统包管理器安装上述依赖，再刷新状态。").FillWidth()
+		}
+	}
+	verb := "安装"
+	if installed {
+		verb = "更新"
+	}
+	w.ask(c, "linux-install", verb+"官方 CS "+s.Latest+"？", "将下载到当前用户目录并校验 SHA-256。安装缺少的系统依赖时会单独请求授权。", "确认"+verb, func() { w.doLinux("install") })
+	w.ask(c, "linux-stop", "停止 CS 后台？", "正在运行的任务可能中断，请先保存工作。", "确认停止", func() { w.doLinux("stop") })
 }

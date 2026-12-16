@@ -2,6 +2,7 @@
 import argparse
 import base64
 from collections import Counter
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -191,6 +192,81 @@ def verify_conversation(client, page, root, report):
     report.update(webview_messages='passed', same_frame_two_model_routing='passed')
 
 
+def verify_folder(client, page, root, folder, report, restarted=False):
+    child = folder / 'data'
+
+    def browse(path):
+        return client.script(page, f'''
+          const result = await fetch('/api/preferences/host-browse?path=' + encodeURIComponent({json.dumps(str(path))}));
+          return [result.status, await result.json()];
+        ''')
+
+    if not restarted:
+        child.mkdir(parents=True)
+        require(browse(folder)[0] == 400, 'outside folder was already browsable')
+        # Check route wiring, browser credentials and Origin without opening an
+        # interactive system dialog or allowing a request to preselect a path.
+        require(client.script(page, '''
+          const csrf = document.cookie.split('; ').find(v => v.startsWith('operon_csrf='))?.split('=')[1];
+          const res = await fetch('/api/preferences/choose-folder', {
+            method: 'POST', headers: {'Content-Type': 'application/json', 'x-operon-csrf': csrf},
+            body: JSON.stringify({path: 'invalid-parameter'})
+          });
+          return res.status === 400 && (await res.json()).detail === 'The folder picker takes no parameters.';
+        '''), 'folder picker route missing or unexpectedly accepted a parameter')
+        try:
+            wait_until(lambda: client.script(page, ACTIVE_COMPOSER + '''
+              const add = composer && findVisible('[data-testid="composer-plus-menu"]', composer);
+              if (!add || add.disabled) return false;
+              add.click();
+              return true;
+            '''), 15, 'active composer file menu')
+            wait_until(lambda: client.script(page, HIT_TEST + '''
+              const item = [...document.querySelectorAll('[role="menuitem"],button')]
+                .find(el => visible(el) && el.textContent.includes('Your files'));
+              if (!item) return false;
+              item.click();
+              return true;
+            '''), 10, 'Your files')
+            click(client, page, 'button[title="Grant access to a folder"]')
+        except RuntimeError:
+            client.capture(page, root / 'folder-menu-error.png')
+            raise
+        wait_until(lambda: client.script(page, f'''
+          const input = document.getElementById('grant-folder-path');
+          if (!input || input.value) return false;
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, {json.dumps(str(folder))});
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        '''), 10, 'folder path field')
+        require(browse(folder)[0] == 400, 'editing the path granted access')
+        client.capture(page, root / 'folder-confirm.png')
+        require(client.script(page, HIT_TEST + f'''
+          const input = document.getElementById('grant-folder-path');
+          if (input?.value !== {json.dumps(str(folder))}) return false;
+          const modal = input.closest('[role="dialog"]');
+          const confirm = [...modal.querySelectorAll('button')].find(el => el.textContent.includes('Grant this folder'));
+          if (!confirm || !visible(confirm) || confirm.disabled || !modal.querySelector('[name="grant-mode"]').checked) return false;
+          confirm.click();
+          return true;
+        '''), 'expected only the read-only test folder to be displayed')
+        def saved():
+            error = client.script(page, '''return document.querySelector('[aria-label="Grant folder access"] [role="alert"]')?.textContent || '' ''')
+            if error:
+                client.capture(page, root / 'folder-error.png')
+                raise RuntimeError('Grant failed: ' + error)
+            return client.script(page, 'return !document.getElementById("grant-folder-path")')
+        wait_until(saved, 10, 'folder permission confirmation')
+        client.capture(page, root / 'folder-shared.png')
+    grants = client.script(page, web_get('/api/preferences/host-grants'))['grants']
+    require(any(g['hostPath'] == str(folder) and g['mode'] == 'ro' for g in grants),
+            'read-only folder was not registered')
+    status, rows = browse(folder)
+    require(status == 200 and any(row['name'] == child.name for row in rows), 'granted child not visible')
+    require(browse(folder.parent)[0] == 400, 'folder permission also exposed its parent')
+    report['folder_restart' if restarted else 'folder_confirmation'] = 'passed'
+
+
 def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=False, entries=False):
     from csescape import bundle, native
 
@@ -243,7 +319,7 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
         auth.append('invalid')
         return False
 
-    with create_server(0, request_log=requests, authorize=authorize if catalog_only else None) as server:
+    with ExitStack() as fixtures, create_server(0, request_log=requests, authorize=authorize if catalog_only else None) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         with (root / 'manager.log').open('wb') as log:
@@ -278,19 +354,21 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
                 require(not client.node(manager, 'install'), 'current app prompted for update')
 
             require(not any(n.get('label') in ('API Key','模型配置','服务地址','本机连接诊断') for n in client.nodes(manager)), 'model information leaked into original mode')
-            for label in ['检查管理器更新', '检查版本', '选择应用…', '启动 APP', '启动网页端']:
+            for label in ['检查管理器更新', '检查版本', '选择应用…', '模型管理']:
                 require(any(n.get('label') == label and n['bounds']['height'] > 0
                             for n in client.nodes(manager)), 'missing launcher control: ' + label)
             if not inspect_installed and catalog_only:
                 require(client.node(manager, 'install') and not client.node(manager, 'workspace-window') and
                         not client.node(manager, 'workspace-browser'), 'missing installation not guided')
             else:
-                require(client.node(manager, 'workspace-window') and client.node(manager, 'workspace-browser'), 'installed build not ready')
+                require(any(n.get('label') in ('启动 APP', 'APP 运行中') for n in client.nodes(manager)) and
+                        any(n.get('label') in ('启动网页端', '打开网页端') for n in client.nodes(manager)), 'installed build not ready')
             client.press(manager, '自定义模型', by='label')
-            client.press(manager, '本机连接诊断', by='label')
-            wait_until(lambda: client.node(manager, '返回启动页', by='label'), 10, 'diagnostic page')
-            client.capture(manager, root / 'manager-diagnostics.png')
-            client.press(manager, '返回启动页', by='label')
+            client.press(manager, '模型管理', by='label')
+            wait_until(lambda: client.node(manager, 'endpoint'), 10, 'model library')
+            require(not any(n.get('label') in ('本机连接诊断', '发送') for n in client.nodes(manager)), 'unexpected test chat')
+            client.capture(manager, root / 'manager-library.png')
+            client.press(manager, 'Claude Science', by='label')
             endpoint = wait_until(lambda: client.node(manager, 'workspace-endpoint'), 15, 'API field')
             client.capture(manager, root / 'manager-local-setup.png')
             client.call('act', window=manager, id=endpoint['id'], action='setValue',
@@ -343,46 +421,52 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
                 for path in [root / 'manager.log', *(root / 'support').rglob('*.json'), *home.rglob('*.json')]:
                     require(secret.encode() not in path.read_bytes(), 'secret stored on disk')
                 report = {'native_ui': 'passed', 'window_size': [bounds['width'], bounds['height']],
-                          'expanded_launcher': 'passed', 'diagnostic_navigation': 'passed',
+                          'expanded_launcher': 'passed', 'model_library_navigation': 'passed',
                           'catalog_selection_only_get': 'passed', 'masked_input': 'passed', 'key_reset': 'passed',
                           'authorization_sequence': auth, 'provider_requests': requests}
                 (root / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')
                 print(json.dumps(report), flush=True)
                 return
+            if entries:
+                handoff = root / 'browser-handoff'
+
+                def open_web(count, label, timeout=45):
+                    entry = client.node(manager, 'workspace-browser')
+                    require(entry and entry['label'] == label, 'web entry unavailable')
+                    client.press(manager, 'workspace-browser')
+                    def web_ready():
+                        nodes = client.nodes(manager)
+                        require(not any('无法打开网页端' in n.get('label', '') for n in nodes), 'browser handoff rejected')
+                        return (handoff.exists() and handoff.read_text().startswith(f'{count} ') and
+                                (client.node(manager, 'workspace-browser') or {}).get('label') == '打开网页端')
+
+                    wait_until(web_ready, timeout, 'fresh default browser handoff and reusable web entry')
+                    current, _ = native.status(daemon_root, runtime)
+                    require(handoff.read_text() == f"{count} {current['port']}", 'incorrect browser port')
+                    return current['pid'], current['port'], current['started_at']
+
+                session = open_web(1, '启动网页端', 210)
+                require(not window('page') and client.node(manager, 'workspace-window'), 'web launch blocked APP')
+                client.capture(manager, root / 'web-running.png')
+                require(open_web(2, '打开网页端') == session, 'reopening web restarted the daemon')
+
             client.press(manager, 'workspace-window')
             page = wait_until(lambda: window('page'), 210, 'prepared MyGo workspace window')
             lock, _ = native.status(daemon_root, runtime)
 
             if entries:
                 wait_until(lambda: any(n.get('label') == 'APP 运行中' and 'disabled' in n.get('states',[]) for n in client.nodes(manager)) and
-                           not client.node(manager, 'workspace-window') and client.node(manager, 'workspace-browser'),
+                           not client.node(manager, 'workspace-window') and (client.node(manager, 'workspace-browser') or {}).get('label') == '打开网页端',
                            10, 'independent APP state')
                 client.capture(manager, root / 'app-open.png')
-                name = 'Claude Science · 自定义模型 · ' + str(lock['port'])
-                ego = '/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser'
-                def browser(script):
-                    return subprocess.run([ego, 'nodejs'], text=True, input='const name = '+json.dumps(name)+';\n'+script,
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=True).stdout
-                require('CS_FRESH' in browser('if (!(await listTaskSpaces()).some(s=>s.name===name)) console.log("CS_FRESH")'), 'existing browser space')
-                try:
-                    client.press(manager, 'workspace-browser')
-                    wait_until(lambda: any(n.get('label') == '网页端运行中' and 'disabled' in n.get('states',[]) for n in client.nodes(manager)),
-                               45, 'live browser tab')
-                    require(not client.node(manager, 'workspace-window'), 'APP duplicate enabled')
-                    client.capture(manager, root / 'both-open.png')
-                    result = browser("""
-                        const task=await useTaskSpace(name);
-                        const page=task.page('p1');
-                        const tabs=await task.tabs();
-                        if (tabs.filter(t=>t.label).length===1 && new URL(await page.url()).port===String("""+str(lock['port'])+""")) console.log("CS_TAB_OK");
-                    """)
-                    require('CS_TAB_OK' in result, 'wrong browser port or duplicate')
-                finally:
-                    browser("""if((await listTaskSpaces()).some(s=>s.name===name && s.ownership!=='user' && s.ownership!=='agentDelegatedToUser')) {
-                        const task=await useTaskSpace(name); await task.finish({keep:[]});
-                    }""")
-                wait_until(lambda: client.node(manager, 'workspace-browser'), 15, 'web re-enabled')
-                require(not client.node(manager, 'workspace-window'), 'closing web unlocked APP')
+                require(open_web(3, '打开网页端') == session, 'APP and web did not share the daemon')
+                require(not client.node(manager, 'workspace-window'), 'web access unlocked the active APP')
+                draft = 'http://localhost:3426'
+                client.call('act', window=manager, id=client.node(manager, 'workspace-endpoint')['id'],
+                            action='setValue', text=draft)
+                require(open_web(4, '打开网页端') == session, 'pending edit changed running workspace')
+                require(client.node(manager, 'workspace-endpoint')['value'] == draft, 'web access discarded draft')
+                client.press(manager, '取消更改', by='label')
                 client.press(manager, '停止后台', by='label')
                 client.press(manager, '确认停止', by='label')
                 wait_until(lambda: not (daemon_root/'operon.lock').exists() and not window('page')
@@ -390,8 +474,8 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
                            50, 'stopped launch actions')
                 client.capture(manager, root / 'stopped.png')
                 require(all(r==allowed for r in requests), 'unexpected model request')
-                report={'isolated_native_app_window':'passed','ego_tab_same_port':'passed',
-                        'independent_launch_lockout':'passed','enabled_after_closing_tab':'passed','stop':'passed'}
+                report = {'isolated_native_app_window': 'passed', 'fresh_browser_handoffs': 4,
+                          'same_daemon': 'passed', 'model_draft_preserved': 'passed', 'stop': 'passed'}
                 (root/'validation.json').write_text(json.dumps(report,indent=2)+'\n')
                 print(json.dumps(report),flush=True)
                 return
@@ -427,6 +511,10 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
             require(set(requests) == {allowed}, 'first launch sent an automatic model request')
             report['first_launch_catalog_only'] = 'passed'
             verify_conversation(client, page, root, report)
+            # Exercise a user project, not macOS's protected system temp tree.
+            fixture = fixtures.enter_context(tempfile.TemporaryDirectory(prefix='csm-folder-', dir=REPO))
+            folder = Path(fixture) / '外部项目 A'
+            verify_folder(client, page, root, folder, report)
             default_model = client.script(page, web_get('/api/models'))['default_model_id']
 
             client.press(manager, '停止后台', by='label')
@@ -437,6 +525,7 @@ def run(root, source, catalog_only=False, compact_dark=False, inspect_installed=
             client.press(manager, 'workspace-window')
             page = wait_until(lambda: window('page'), 60, 'reopen from Manager')
             wait_until(projects_ready, 40, 'Projects after restart')
+            verify_folder(client, page, root, folder, report, restarted=True)
             require(all(row == allowed for row in requests[before_restart:]), 'restart sent an automatic model request')
             restarted, _ = native.status(daemon_root, runtime)
             require(restarted['started_at'] != lock['started_at'], 'Manager did not start a new daemon generation')
@@ -475,7 +564,7 @@ def main():
     parser.add_argument('--catalog-only', action='store_true', help='Verify mode selection and model discovery without launching CS')
     parser.add_argument('--compact-dark', action='store_true', help='Check the minimum window in dark mode')
     parser.add_argument('--inspect-installed', action='store_true', help='Show the detected installation in catalog screenshots')
-    parser.add_argument('--entries', action='store_true', help='Verify native window and Ego Lite lifecycle with isolated data')
+    parser.add_argument('--entries', action='store_true', help='Verify APP and repeated web access with an isolated browser handoff')
     args = parser.parse_args()
     if args.entries and args.catalog_only:
         parser.error('--entries and --catalog-only are separate tests')

@@ -22,7 +22,7 @@ type Installation struct {
 }
 
 var row = regexp.MustCompile(`^(.*\S)\s{2,}(\S+(?: \S+)*)\s+([12])$`)
-var version = regexp.MustCompile(`(?i)^(?:(?:claude[- ]science)\s+)?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][a-z0-9.+-]+)?)$`)
+var version = regexp.MustCompile(`(?i)^(?:claude[- ]science\s+)?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][a-z0-9.+-]+)?)(?:\s+\([a-z0-9 ,_-]+\))?$`)
 
 func distros(raw []byte) []string {
 	text := string(raw)
@@ -73,9 +73,15 @@ func inDistro(ctx context.Context, run Run, distro, script string) ([]byte, erro
 // Detect returns installations in default-first order. Passing a distro selects
 // that exact registered WSL2 name without probing any other distribution.
 func Detect(ctx context.Context, run Run, selected string) ([]Installation, error) {
+	_, found, err := Scan(ctx, run, selected)
+	return found, err
+}
+
+// Scan uses one registration snapshot for both the picker and CLI probes.
+func Scan(ctx context.Context, run Run, selected string) ([]string, []Installation, error) {
 	names, err := List(ctx, run)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var found []Installation
 	for _, name := range names {
@@ -89,7 +95,7 @@ func Detect(ctx context.Context, run Run, selected string) ([]Installation, erro
 			found = append(found, Installation{name, m[1]})
 		}
 	}
-	return found, ctx.Err()
+	return names, found, ctx.Err()
 }
 
 // Running distinguishes an idle runtime from an unavailable or malformed status response.

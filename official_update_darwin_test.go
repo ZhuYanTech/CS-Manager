@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,6 +36,38 @@ func TestOfficialFeedSelectsCurrentAndRejectsForeignURL(t *testing.T) {
 		if _, err := parseFeed([]byte(strings.ReplaceAll(feed, asset, bad))); err == nil {
 			t.Fatal("accepted invalid release URL")
 		}
+	}
+}
+
+func TestBackupDiscoveryRequiresMatchingReceiptAndApp(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "backups")
+	dir := filepath.Join(root, "1")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := appIdentity{Version: "1.0", CDHash: "old"}
+	now := appIdentity{Version: "1.1", CDHash: "current", Official: true}
+	b, err := json.Marshal(exchangeReceipt{Before: before, After: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "receipt.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := matchingBackup(root, "Claude Science.app", now, false); err == nil {
+		t.Fatal("missing backup offered")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "Claude Science.app"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := matchingBackup(root, "Claude Science.app", before, false); err == nil {
+		t.Fatal("unrelated backup offered")
+	}
+	if _, id, err := matchingBackup(root, "Claude Science.app", now, false); err != nil || id != before {
+		t.Fatal(id, err)
+	}
+	if _, _, err := matchingBackup(root, "Claude Science.app", now, true); err == nil {
+		t.Fatal("restore must verify the actual backup")
 	}
 }
 

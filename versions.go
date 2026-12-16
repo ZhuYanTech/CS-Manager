@@ -27,6 +27,7 @@ type linuxHost struct {
 	Missing                                []string
 }
 type updateState struct {
+	backupVersion    string
 	Linux            *linuxHost       `json:"linux,omitempty"`
 	WSLStage         string           `json:"wslStage,omitempty"`
 	WSLLinux         []string         `json:"wslDistros,omitempty"`
@@ -39,7 +40,6 @@ type updateState struct {
 	Available        bool
 	Running          bool
 	DesktopRunning   bool  `json:"desktopRunning,omitempty"`
-	InstancePort     int   `json:"-"`
 	LocalRunning     *bool `json:"localRunning,omitempty"`
 }
 

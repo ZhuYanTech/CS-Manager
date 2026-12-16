@@ -93,7 +93,7 @@ func TestMacHomeInstanceControls(t *testing.T) {
 	w.state.LocalRunning = &running
 	screen.Frame()
 	button("启动 APP", false)
-	button("启动网页端", false)
+	button("打开网页端", false)
 	if err := screen.Click("停止本地实例"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,52 @@ func TestMacHomeInstanceControls(t *testing.T) {
 	}
 }
 
-func TestNativeWindowUsesDaemonLinkWithoutCallingBrowser(t *testing.T) {
+func TestBrowserRetryUsesFreshLinkAndRedactsErrors(t *testing.T) {
+	app, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(app, "Contents", "Resources", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const fixture = `#!/bin/sh
+case "$1" in
+status) echo '{"running":true,"port":4321}' ;;
+url) echo "http://127.0.0.1:4321/?nonce=$CS_FIXTURE_NONCE" ;;
+*) exit 3 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "claude-science"), []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	prev := openExternal
+	t.Cleanup(func() { openExternal = prev })
+	var calls []string
+	openExternal = func(target string) error {
+		calls = append(calls, target)
+		if len(calls) == 1 {
+			return errors.New("cannot open " + target)
+		}
+		return nil
+	}
+	const prefix = "http://127.0.0.1:4321/?nonce="
+	t.Setenv("CS_FIXTURE_NONCE", "first")
+	if err := openOfficialWeb(t.Context(), app); err == nil || strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "默认浏览器") {
+		t.Fatal("the browser error should not expose the single-use link")
+	}
+	for _, nonce := range []string{"second", "third"} {
+		t.Setenv("CS_FIXTURE_NONCE", nonce)
+		if err := openOfficialWeb(t.Context(), app); err != nil {
+			t.Fatalf("repeated browser handoff failed: %v", err)
+		}
+	}
+	if len(calls) != 3 || calls[0] != prefix+"first" || calls[1] != prefix+"second" || calls[2] != prefix+"third" {
+		t.Fatal("browser link was cached or dropped")
+	}
+}
+
+func TestOfficialWorkspaceLinkMatchesRunningDaemon(t *testing.T) {
 	cli := filepath.Join(t.TempDir(), "cs")
 	const fixture = `#!/bin/sh
 case "$1" in

@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
 	"slices"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func shouldResume(s updateState) bool {
@@ -23,8 +24,8 @@ func (w *window) selectDistro(s updateState, old string) {
 }
 func (w *window) doWSL(action, name string) {
 	stage := w.state.WSLStage
-	w.job("正在核对 WSL2 环境…", func() (func(), error) {
-		progress := func(text string) { w.win.Update(func() { w.notice = text }) }
+	w.job(&w.homeTask, changing, "正在核对 WSL2 环境…", func() (func(), error) {
+		progress := func(text string) { w.post(func() { w.homeTask.notice = text }) }
 		var msg string
 		var err error
 		switch action {
@@ -34,94 +35,92 @@ func (w *window) doWSL(action, name string) {
 			err = savePending("")
 			msg = "已取消后续部署。"
 		case "launch":
-			progress("正在打开所选实例…")
+			progress("正在打开工作区…")
 			err = launchOriginal(name)
-			msg = "浏览器已打开。请按页面提示登录并选择项目。"
+			msg = "请在浏览器中登录并选择项目。"
 		case "stop":
-			progress("正在请求停止 CS 并核对后台状态…")
+			progress("正在停止 CS 并核对后台状态…")
 			err = stopWindows(name)
-			msg = "CS 后台已停止。下次可在这里重新启动。"
 		}
 		s, checkErr := checkOfficial(context.Background(), "")
-		return func() { w.state = s; w.selectDistro(s, name); w.ready = checkErr == nil; w.notice = msg }, firstErr(err, checkErr)
+		if err == nil {
+			err = checkErr
+		}
+		return func() {
+			w.state, w.ready, w.homeTask.notice = s, checkErr == nil, msg
+			w.selectDistro(s, name)
+		}, err
 	})
 }
-func firstErr(action, refresh error) error {
-	if action != nil {
-		return action
+
+func serviceStatus(active *bool) string {
+	if active == nil {
+		return "无法确认后台状态，请刷新重试。"
 	}
-	return refresh
+	if *active {
+		return "后台运行中，关闭浏览器后仍会继续运行。"
+	}
+	return "后台已停止"
 }
+
 func (w *window) wslView(c *ui.Context) {
+	w.homeHeader(c, "刷新 WSL2")
 	s := w.state
-	var version string
-	var active *bool
+	busy := w.homeTask.busy()
+	if !w.ready && s.WSLStage == "" {
+		return
+	}
+	if len(s.WSLLinux) > 1 && s.WSLPending == "" {
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, "WSL2 发行版").TextColor(c.Theme().TextMuted)
+			if ui.Select(c.Key("wsl-distro"), &w.path, s.WSLLinux).Label("WSL2 发行版").Grow(1).Disabled(busy || w.confirm != "").Changed() {
+				w.homeTask = activity{}
+			}
+		})
+	} else if w.path != "" {
+		detailRow(c, "WSL2 发行版", w.path, nil)
+	}
+	var current runtimeInstall
 	for _, i := range s.WSL {
 		if i.Distro == w.path {
-			version = i.Version
-			active = i.Running
+			current = i
+			break
 		}
 	}
-	card(c, "Claude Science · WSL2", func() {
-		if len(s.WSLLinux) > 0 {
-			ui.Select(c.Key("wsl-distro"), &w.path, s.WSLLinux).Label("WSL2 发行版").FillWidth().Disabled(w.busy || s.WSLPending != "")
+	if current.Version != "" && s.WSLPending == "" {
+		summary(c, "已安装 CS "+current.Version, serviceStatus(current.Running), func() {
+			ui.PrimaryButton(c.Key("launch"), "在浏览器中打开 CS").Disabled(busy).OnClick(func() { w.doWSL("launch", current.Distro) })
+		})
+		if current.Running != nil && *current.Running {
+			ui.Button(c.Key("stop"), "停止 CS 后台").AlignSelf(ui.End).Disabled(busy).OnClick(func() { w.confirm = "stop-wsl" })
+			w.ask(c, "stop-wsl", "停止 "+current.Distro+" 中的 CS？", "正在运行的任务可能中断，请先保存工作。", "确认停止", func() { w.doWSL("stop", current.Distro) })
 		}
-		setupLabel := "部署官方 CS"
-		detail := ""
-		switch {
-		case version != "":
-			ui.Text(c, "已安装 CS "+version)
-			detail = "后台状态待确认"
-			if active != nil {
-				if *active {
-					detail = "后台运行中 · 关闭浏览器后仍可继续运行。"
-				} else {
-					detail = "后台已停止 · 点击下方按钮启动并打开工作区。"
-				}
-			}
-		case s.WSLStage == "restart":
-			detail = "WSL 尚未就绪。请保存工作，重启 Windows 后打开 CS Manager，将继续之前的部署。"
-		case s.WSLStage == "enable":
-			setupLabel = "启用 WSL2 并部署 CS"
-			detail = "WSL2 尚未就绪。Windows 会请求管理员授权；如需重启，安装进度会保留。"
-		case s.WSLStage == "distro":
-			setupLabel = "安装 Ubuntu 并部署 CS"
-			detail = "尚未检测到可用的 WSL2 发行版，将安装 Ubuntu 24.04。首次运行可能需要创建 Linux 用户。"
-		case s.WSLStage == "available":
-			detail = "选定发行版中未识别到 CS。自动部署支持 Ubuntu 和 Debian。"
-		}
-		if detail != "" {
-			ui.Text(c, detail).FillWidth()
-		}
+		return
+	}
+	title, detail, label := "尚未安装", "自动部署支持 Ubuntu 和 Debian。", "部署官方 CS"
+	switch s.WSLStage {
+	case "restart":
+		title, detail, label = "需要重启 Windows", "请保存工作并重启，再打开 CS Manager 继续部署。", ""
+	case "enable":
+		title, detail, label = "需要启用 WSL2", "Windows 将请求管理员授权。如需重启，部署进度会保留。", "启用 WSL2 并部署 CS"
+	case "distro":
+		title, detail, label = "需要 WSL2 发行版", "将安装 Ubuntu 24.04。首次启动时可能需要创建 Linux 用户。", "安装 Ubuntu 并部署 CS"
+	case "available":
 		if s.WSLPending != "" {
-			ui.Text(c, "待完成的部署 · "+s.WSLPending)
-			setupLabel = "继续部署"
+			title, detail = "部署尚未完成", "可从上次保存的步骤继续。"
 		}
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, "刷新 WSL2").Disabled(w.busy).OnClick(w.refresh)
-			if (version == "" || s.WSLPending != "") && s.WSLStage != "restart" && s.WSLStage != "" {
-				ui.PrimaryButton(c, setupLabel).Disabled(w.busy || !w.ready).OnClick(func() { w.doWSL("setup", w.path) })
-			}
-			if s.WSLPending != "" {
-				ui.Button(c, "取消部署").Disabled(w.busy).OnClick(func() { w.doWSL("cancel", w.path) })
-			}
-		})
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, "在浏览器中打开 CS").Disabled(w.busy || version == "").OnClick(func() { w.doWSL("launch", w.path) })
-			if active != nil && *active {
-				ui.Button(c, "停止 CS 后台").Disabled(w.busy).OnClick(func() { w.confirm = "stop-wsl" })
-			}
-		})
-		if w.confirm == "stop-wsl" {
-			ui.Text(c, "停止可能中断本发行版内正在运行的 CS 任务。请先保存工作。").FillWidth()
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c, "返回").OnClick(func() { w.confirm = "" })
-				ui.Button(c, "确认停止").OnClick(func() { w.doWSL("stop", w.path) })
-			})
+	default:
+		return
+	}
+	if s.WSLPending != "" && label != "" {
+		label = "继续部署"
+	}
+	summary(c, title, detail, func() {
+		if label != "" && w.ready {
+			ui.PrimaryButton(c.Key("setup"), label).Disabled(busy).OnClick(func() { w.doWSL("setup", w.path) })
 		}
 	})
-	card(c, "如何使用", func() {
-		ui.Text(c, "安装后会打开默认浏览器。用有 Claude Science 访问权限的账户登录，在工作区选择项目。再次进入时点「在浏览器中打开 CS」。").FillWidth()
-		ui.Text(c, "要结束服务，请先完成或保存任务，再点「停止 CS 后台」。").FillWidth()
-	})
+	if s.WSLPending != "" {
+		ui.Button(c.Key("cancel"), "取消部署").AlignSelf(ui.End).Disabled(busy).OnClick(func() { w.doWSL("cancel", w.path) })
+	}
 }

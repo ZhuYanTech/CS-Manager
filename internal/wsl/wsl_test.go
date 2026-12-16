@@ -90,6 +90,23 @@ func TestRejectUnregisteredSelection(t *testing.T) {
 	}
 }
 
+func TestScanReusesRegistrationList(t *testing.T) {
+	lists := 0
+	names, found, err := Scan(t.Context(), func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "--list" {
+			lists++
+			return []byte(listing), nil
+		}
+		if args[1] != "科研 Ubuntu" {
+			t.Fatal(args)
+		}
+		return []byte("claude-science 0.1.76 (release)\n"), nil
+	}, "科研 Ubuntu")
+	if err != nil || lists != 1 || len(names) != 2 || len(found) != 1 || found[0].Version != "0.1.76" {
+		t.Fatal(lists, names, found, err)
+	}
+}
+
 func TestDetectSkipsMissingCLI(t *testing.T) {
 	found, err := Detect(context.Background(), func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "--list" {

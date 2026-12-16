@@ -42,6 +42,8 @@ class StandaloneEscapeTests(unittest.TestCase):
         entry = built[patches_0176.JS_START:patches_0176.JS_END]
         self.assertEqual(entry.count(b'function dbo(e,t=csRelease.fileKeysOnly(e)?null:Yfl('), 1)
         self.assertEqual(entry.count(b'return g(y);csRelease.requireFreshKeys(e);if(t){'), 1)
+        self.assertEqual(entry.count(b'e.post("/api/preferences/choose-folder",{preHandler:mN},csRelease.pickFolder)'), 1)
+        self.assertIn(b'Directory is not under $HOME or a granted root.', entry)
 
     def test_home_requires_private_marked_root_and_short_native_socket(self):
         with tempfile.TemporaryDirectory(prefix='cse-home-', dir='/private/tmp') as temp:

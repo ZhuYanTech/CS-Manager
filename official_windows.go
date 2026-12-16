@@ -15,8 +15,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const officialChannel = false
-
 var noChannel = errors.New("Windows 尚未配置 Claude Science 官方更新源。")
 
 func runWSL(ctx context.Context, args ...string) ([]byte, error) {
@@ -54,7 +52,9 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 	if err != nil {
 		return s, err
 	}
-	names, listErr := wsl.List(ctx, runWSL)
+	probeCtx, stop := context.WithTimeout(ctx, time.Minute)
+	names, found, scanErr := wsl.Scan(probeCtx, runWSL, app)
+	stop()
 	s.WSLLinux = names
 	if len(names) == 0 {
 		_, statusErr := runWSL(ctx, "--status")
@@ -71,14 +71,10 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 		}
 		return s, nil
 	}
-	if listErr != nil {
-		return s, listErr
+	if scanErr != nil {
+		return s, scanErr
 	}
 	s.WSLStage = "available"
-	found, err := detectedWSL(ctx, app)
-	if err != nil {
-		return s, err
-	}
 	if len(found) == 0 {
 		s.DetectedPath = names[0]
 		return s, nil

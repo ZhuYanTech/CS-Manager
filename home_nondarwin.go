@@ -13,7 +13,14 @@ type macLauncher struct{}
 
 func (w *window) observeLauncher(*mygo.Window) {}
 
+func (w *window) launchMenu(menuAction) []*mygo.MenuItem { return nil }
+
+func (w *window) checkHome() { w.refresh() }
+
+func (w *window) modelLaunchAction(*ui.Context, modelPrefs) {}
+
 func launchWorkspaceOnOpen([]string) bool { return false }
+func (w *window) launchRequested()        {}
 
 func (w *window) refreshOnOpen() { w.refresh() }
 

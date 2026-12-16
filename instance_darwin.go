@@ -133,12 +133,7 @@ func localInstanceAction(ctx context.Context, app, action string) error {
 	if err != nil {
 		return err
 	}
-	if action == "launch-local" {
-		target, err := localWindowURL(ctx, cli)
-		if err != nil {
-			return err
-		}
-		return openMacWeb(ctx, target, officialWorkspaceMode)
-	}
+	// This command runs before MyGo's event loop. The official CLI's open
+	// command launches the default browser without exposing the login link.
 	return controlInstance(ctx, cli, action)
 }

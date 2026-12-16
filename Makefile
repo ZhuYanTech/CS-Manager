@@ -22,6 +22,6 @@ test:
 	python3 -I -B tests/test_escape_standalone.py
 	python3 -I -B tests/test_escape_web.py
 	python3 -I -B tests/test_synthetic_gui.py
-	node --test tests/local_workspace.test.cjs tests/nonce_autosubmit.test.cjs tests/manager_keys.test.cjs
+	node --test tests/local_workspace.test.cjs tests/nonce_autosubmit.test.cjs tests/manager_keys.test.cjs tests/folder_picker.test.cjs
 	go test -race ./...
 	go vet ./...

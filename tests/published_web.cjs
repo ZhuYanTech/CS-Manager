@@ -29,6 +29,66 @@ function evaluate(source, bindings) {
   return runInNewContext(source, bindings, {timeout: 1000});
 }
 
+test('folder picker waits for explicit confirmation and never browses an ungranted path', async () => {
+  const state = [], requests = [], grants = [];
+  let cursor, result = {path: '/Volumes/Data/实验 A'}, closed = false;
+  const dialog = evaluate(between(index, 'function Jtn(', 'function enn(') + '\nJtn', {
+    a: jsx, ...componentNames('ht Wa kO sX'), Vi: node => node, mT() {}, Eh() {},
+    f: {useState(initial) {
+      const i = cursor++;
+      if (i >= state.length) state.push(initial);
+      return [state[i], value => { state[i] = value; }];
+    }},
+    Qtn: () => ({data: '/isolated/home'}),
+    jLe: () => ({grantPath: {reset() {}, mutate(args, callbacks) {
+      grants.push({...args}); callbacks.onSuccess();
+    }}}),
+    Ot: async path => { requests.push(path); if (result instanceof Error) throw result; return result; },
+  });
+  function render() {
+    cursor = 0;
+    const nodes = [];
+    function visit(node) {
+      if (Array.isArray(node)) node.forEach(visit);
+      else if (node && typeof node === 'object') { nodes.push(node); visit(node.children); }
+    }
+    visit(dialog({onClose: () => { closed = true; }}));
+    const button = text => nodes.find(node => node.children === text);
+    return {input: nodes.find(node => node.id === 'grant-folder-path'), choose: button('Choose folder…'),
+      grant: button('Grant this folder'), modes: nodes.filter(node => node.name === 'grant-mode'),
+      alert: nodes.find(node => node.role === 'alert')};
+  }
+  const edit = value => render().input.onChange({target: {value}});
+  for (const path of ['', 'relative', '/', '/isolated/home/', '/foo/../', '/foo/./bar']) {
+    edit(path);
+    assert.equal(render().grant.disabled, true);
+    render().grant.onClick();
+  }
+  assert.deepEqual(requests, []);
+  const pending = render().choose.onClick();
+  assert.ok(render().grant.disabled && render().input.disabled && render().choose.disabled);
+  await pending;
+  assert.deepEqual(requests, ['/preferences/choose-folder']);
+  assert.equal(render().input.value, result.path);
+  assert.ok(render().modes[0].checked);
+  result = {path: null};
+  await render().choose.onClick();
+  assert.equal(render().input.value, '/Volumes/Data/实验 A');
+  result = new Error('picker unavailable');
+  await render().choose.onClick();
+  assert.equal(render().alert.children, result.message);
+  render().modes[1].onChange();
+  edit('/Volumes/Other project/');
+  assert.equal(render().alert, undefined);
+  assert.ok(render().modes[0].checked, 'changing folders must not carry over write access');
+  render().modes[1].onChange();
+  assert.deepEqual(grants, []);
+  assert.equal(closed, false);
+  render().grant.onClick();
+  assert.deepEqual(grants, [{path: '/Volumes/Other project', mode: 'rw'}]);
+  assert.equal(closed, true);
+});
+
 test('settings account section hides account controls even when account data is present', () => {
   const start = 'An=e.jsxs("div",{className:"p-4",children:[';
   const expression = between(panel, start, ',e.jsxs(me,{title:"Model"').slice(start.length);

@@ -35,11 +35,3 @@ func (key APIKey) apply(req *http.Request) error {
 	}
 	return nil
 }
-
-// Never display service errors that could quote a credential back to the UI.
-func (key APIKey) safeError(err error) error {
-	if err == nil || key.Value == "" {
-		return err
-	}
-	return errors.New("模型请求失败，请检查地址、认证方式和 API Key")
-}

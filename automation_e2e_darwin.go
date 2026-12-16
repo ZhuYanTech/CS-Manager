@@ -3,8 +3,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +44,26 @@ func init() {
 		managerInitialPath = func() string { return filepath.Join(root, "uninstalled", "Claude Science.app") }
 	}
 	if os.Getenv("CS_MANAGER_E2E_ENTRIES") == "1" {
-		deliverWebTab = ""
+		// Intercept only the OS handoff. The native daemon issues real links,
+		// but no login link reaches the user's browser or the test report.
+		seen := make(map[[32]byte]bool)
+		openExternal = func(target string) error {
+			u, err := url.Parse(target)
+			if err != nil || u.Scheme != "http" || u.Port() == "" || u.Query().Get("nonce") == "" {
+				return errors.New("invalid test destination")
+			}
+			switch u.Hostname() {
+			case "localhost", "127.0.0.1", "::1":
+			default:
+				return errors.New("non-loopback test destination")
+			}
+			id := sha256.Sum256([]byte(u.Query().Get("nonce")))
+			if seen[id] {
+				return errors.New("repeated test link")
+			}
+			seen[id] = true
+			return os.WriteFile(filepath.Join(root, "browser-handoff"), []byte(fmt.Sprintf("%d %s", len(seen), u.Port())), 0600)
+		}
 	}
 	if os.Getenv("CS_MANAGER_E2E_LIVE_FEED") != "1" {
 		releaseHTTP.Transport = offlineAcceptanceTransport{}

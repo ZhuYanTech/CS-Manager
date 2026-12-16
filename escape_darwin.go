@@ -30,6 +30,7 @@ import (
 //
 //go:embed resources/csescape-runtime/csescape/__init__.py resources/csescape-runtime/csescape/api.py resources/csescape-runtime/csescape/bundle.py resources/csescape-runtime/csescape/cli.py resources/csescape-runtime/csescape/native.py resources/csescape-runtime/csescape/patches.py resources/csescape-runtime/csescape/patches_0176.py resources/csescape-runtime/csescape/smoke.py
 //go:embed resources/csescape-runtime/csescape/*.cjs resources/csescape-runtime/csescape/release-session-stop.py
+//go:embed resources/csescape-runtime/csescape/folder-picker.js
 var escapeSource embed.FS
 
 const escapeWorkspaceDir = "escape-workspace"
@@ -58,7 +59,7 @@ type escapeLayout struct {
 
 // Older verified app bundles can be stopped and replaced. New builds carry only the CLI and web resources.
 const escapeBundleRevision = 4 // First CLI-only .bundle, still valid for stopping and migration.
-const escapeRuntimeRevision = 5
+const escapeRuntimeRevision = 6
 const workspaceBundleName = "Claude Science Runtime.bundle"
 const workspaceBundleID = "com.cretu.csmanager.science-runtime"
 
@@ -1169,14 +1170,35 @@ func inspectEscapePrefs(ctx context.Context, p escapePrefs) (workspaceState, err
 		return unknown, err
 	}
 	return workspaceState{
-		Port:       status.Port,
 		Configured: receipt.matchesWorkspace(p, pinnedEscapeSourceIdentity()),
 		Running:    status.Running || desktop,
 		Model:      receipt.Model,
 	}, nil
 }
 
-// Window and browser consume the same native one-time link from the same daemon.
+// Access the existing verified daemon only, even when the launcher contains
+// an unfinished draft for a different model.
+func runningWorkspaceLink(ctx context.Context, saved escapePrefs) (string, error) {
+	layout, err := escapeLayoutForUser()
+	if err != nil {
+		return "", err
+	}
+	app, receipt, err := verifiedWorkspace(layout)
+	if err != nil || !receipt.matchesWorkspace(saved, pinnedEscapeSourceIdentity()) {
+		return "", errors.New("当前工作区与已保存配置不符，请刷新状态")
+	}
+	cli, err := bundledCLI(app)
+	if err != nil {
+		return "", err
+	}
+	status, err := escapeInstanceRunning(ctx, app, cli, layout.home)
+	if err != nil || !status.Running {
+		return "", errors.New("未检测到正在运行的工作区，请重新启动网页端")
+	}
+	return escapeWorkspaceURL(ctx, cli, layout.home, status.Port)
+}
+
+// Window and browser each receive a new one-time link from the same daemon.
 func launchEscapeWorkspace(ctx context.Context, app string, layout escapeLayout, model string) (string, workspaceState, error) {
 	state := workspaceState{Configured: true, Model: model}
 	cli, err := bundledCLI(app)
@@ -1203,15 +1225,19 @@ func launchEscapeWorkspace(ctx context.Context, app string, layout escapeLayout,
 			return "", state, err
 		}
 	}
-	state.Running, state.Port = true, status.Port
+	state.Running = true
+	target, err := escapeWorkspaceURL(ctx, cli, layout.home, status.Port)
+	return target, state, err
+}
+
+func escapeWorkspaceURL(ctx context.Context, cli, home string, port int) (string, error) {
 	linkCtx, cancelLink := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelLink()
-	out, err := escapeCommand(linkCtx, cli, layout.home, "url").Output()
+	out, err := escapeCommand(linkCtx, cli, home, "url").Output()
 	if err != nil {
-		return "", state, errors.New("工作区已运行，暂时无法获取打开链接。请重试")
+		return "", errors.New("工作区已运行，暂时无法获取打开链接。请重试")
 	}
-	target, err := checkedLocalWorkspaceURL(strings.TrimSpace(string(out)), status.Port)
-	return target, state, err
+	return checkedLocalWorkspaceURL(strings.TrimSpace(string(out)), port)
 }
 
 func waitForWorkspace(ctx context.Context, app, cli, home string, running bool) (escapeStatusRecord, error) {

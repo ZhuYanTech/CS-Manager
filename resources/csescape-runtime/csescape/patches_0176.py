@@ -1,5 +1,6 @@
 """Reviewed transforms for the pinned official macOS arm64 0.1.76 bundle."""
 import base64
+from pathlib import Path
 import re
 import zlib
 
@@ -37,6 +38,10 @@ def cli_source(original):
     insert('function KA(e,t,n,r,o){', f'if({LOCAL})return {HELPER}.defaultModel(De());')
     insert('e.get("/api/auth/status",async(n)=>{', f'if({LOCAL})return {HELPER}.status(e,n);')
     insert('function MVd(){', f'if({LOCAL})return process.env.CS_LOCAL_WEB_DIST;')
+    # Select a path without enumerating or granting it. Reuse the host-home
+    # endpoint's origin check as well as the daemon's normal POST protections.
+    insert('e.get("/api/preferences/host-home",{preHandler:mN},()=>({path:FNn.homedir()})),',
+           f'{LOCAL}&&e.post("/api/preferences/choose-folder",{{preHandler:mN}},csRelease.pickFolder),')
     # A browser opened from this isolated candidate must complete its normal
     # one-use nonce POST without making the user click an account-like button.
     # The existing interstitial already has a same-origin script; keep all
@@ -114,6 +119,15 @@ def web_files(original):
         for old, new in rows:
             text = once(text, old, new)
         web['assets/' + key] = text.encode()
+
+    # Only the pre-grant dialog changes. Granted trees still use the native
+    # directory browser and all mutations still go through hostAccess.
+    main, = [name for name, data in web.items() if name.endswith('.js') and b'function Jtn({onClose:e})' in data]
+    source = web[main].decode()
+    start = source.index('function Jtn({onClose:e})')
+    end = source.index('function enn({className:e})', start)
+    picker = Path(__file__).with_name('folder-picker.js').read_text(encoding='utf-8')
+    web[main] = once(source, source[start:end], picker).encode()
 
     patch('index-hy9frvzd.js', (
         ('(t==null?void 0:t.authenticated)===!1){const i=e.pathname+e.search;',

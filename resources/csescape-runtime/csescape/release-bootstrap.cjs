@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const {execFileSync} = require('node:child_process');
+const {execFile, execFileSync} = require('node:child_process');
+const runFile = require('node:util').promisify(execFile);
 const resources = __dirname;
 const cli = path.join(resources, 'bin', 'claude-science');
 let managerData;
@@ -125,6 +126,37 @@ function validateServe(settings, skipApprovals, noSandbox, appOrigin) {
   if (settings.verification.reviewer_model === 'claude-sonnet-5') settings.verification.reviewer_model = null;
   settings.verification.terminal_sniff_model ??= model;
 }
+// The OS panel is the only component that browses outside existing grants.
+// No request data goes into the script. A selection alone changes no permissions.
+const chooseFolder = `try
+  return POSIX path of (choose folder with prompt "Choose a folder to share with Claude Science")
+on error number -128
+  return ""
+end try`;
+let choosing = false;
+async function pickFolder(request, reply) {
+  reply.header('Cache-Control', 'no-store');
+  if (request.headers.origin !== 'http://' + request.headers.host) {
+    return reply.code(403).send({detail: 'Open the folder picker from this workspace.'});
+  }
+  if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body) || Object.keys(request.body).length) {
+    return reply.code(400).send({detail: 'The folder picker takes no parameters.'});
+  }
+  if (choosing) return reply.code(409).send({detail: 'A folder picker is already open.'});
+  choosing = true;
+  try {
+    const {stdout} = await runFile('/usr/bin/osascript', ['-e', chooseFolder],
+      {encoding: 'utf8', timeout: 120000, maxBuffer: 16384});
+    const selected = stdout.replace(/\n$/, '');
+    if (!selected) return {path: null};
+    if (!path.isAbsolute(selected) || /[\x00-\x1f]/.test(selected)) throw Error('Invalid selection');
+    return {path: selected === '/' ? '/' : selected.replace(/\/$/, '')};
+  } catch {
+    return reply.code(503).send({detail: 'Could not open the folder picker. Paste the full path instead.'});
+  } finally {
+    choosing = false;
+  }
+}
 let draining = false;
 let executing = 0;
 async function execute(work) {
@@ -172,4 +204,4 @@ function shutdownSession(record,data) {
   const status = execFileSync('/usr/bin/python3',['-I',path.join(resources,'release-session-stop.py'),data,String(record.pid),String(record.port),record.started_at],{encoding:'utf8',timeout:18000}).trim();
   return {ok:/^2\d\d$/.test(status)};
 }
-module.exports = {shutdownSession, configure, fileKeysOnly, requireFreshKeys, verifyProcess, stop, beginShutdown, execute, checkDispatch, holdStartupLease, validateServe};
+module.exports = {shutdownSession, configure, fileKeysOnly, requireFreshKeys, verifyProcess, stop, beginShutdown, execute, checkDispatch, holdStartupLease, validateServe, pickFolder};

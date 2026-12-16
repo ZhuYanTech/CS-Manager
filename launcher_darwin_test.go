@@ -2,13 +2,84 @@ package main
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestLaunchMenuRoutesBothModes(t *testing.T) {
+	w := window{state: updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: "/Applications/Claude Science.app"}}
+	w.state.DesktopRunning = true
+	w.otherRunning = "/Applications/Another.app"
+	shown := 0
+	menu := w.trayMenu(func() { shown++ })
+	for i, tc := range []struct {
+		id   string
+		mode int
+		want string
+	}{
+		{"launch", officialWorkspaceMode, "APP"}, {"custom-web", localWorkspaceMode, "请填写模型服务地址"},
+		{"web", officialWorkspaceMode, "其他版本正在运行"}, {"custom-launch", localWorkspaceMode, "请填写模型服务地址"},
+	} {
+		entry := menu.ItemByID(tc.id)
+		if entry == nil || entry.Click == nil {
+			t.Fatalf("missing tray action %s", tc.id)
+		}
+		// Each entry should resolve its own launch checks without starting a real app.
+		w.page, w.workspaceMode, w.toast = modelsPage, 1-tc.mode, ""
+		entry.Click(nil, nil)
+		if shown != i+1 || w.page != homePage || w.workspaceMode != tc.mode || w.homeTask.busy() {
+			t.Fatalf("misrouted %s", tc.id)
+		}
+		if !strings.Contains(w.toast+w.homeTask.notice, tc.want) {
+			t.Errorf("%s: %q %q", tc.id, w.toast, w.homeTask.notice)
+		}
+	}
+}
+
+func TestUseSavedModelForCustomLaunch(t *testing.T) {
+	updates := make(chan func(), 1)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.RequestURI() != "/v1/models?limit=100" || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+			t.Error("expected an anonymous workspace catalog request only")
+		}
+		fmt.Fprint(rw, `{"data":[{"id":"first"},{"id":"chosen"}]}`)
+	}))
+	defer server.Close()
+	const path = "/Applications/Claude Science.app"
+	w := window{page: modelsPage, path: path, ready: true, post: func(f func()) { updates <- f },
+		state: updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: path}}
+	w.modelKey.Value = "old-endpoint-only"
+	w.library.items = []modelPrefs{{Base: server.URL + "/v1", Model: "chosen", Protocol: localmodel.Anthropic}}
+	s := ui.NewTester(w.view, 690, 448)
+	clickControl(t, s, ui.RoleButton, "用于自定义启动")
+	select {
+	case update := <-updates:
+		update()
+	case <-time.After(3 * time.Second):
+		t.Fatal("no workspace catalog response")
+	}
+	s.Frame()
+	if w.page != homePage || w.workspaceMode != localWorkspaceMode || w.escape.Model != "chosen" || w.escape.Base != server.URL || w.modelKey.Value != "" || w.launchBlock() != "" {
+		t.Fatalf("model not selected: %v %q", w.escape, w.homeTask.notice)
+	}
+	for _, label := range []string{"启动 APP", "启动网页端"} {
+		if b, ok := s.AccessByRole(ui.RoleButton, label); !ok || b.Offscreen || b.Disabled {
+			t.Errorf("expected enabled %s after choosing a profile", label)
+		}
+	}
+	w.workspaces = map[string]*mygo.Window{localWorkspace: new(mygo.Window)}
+	s.Frame()
+	if b, ok := s.AccessByRole(ui.RoleButton, "打开网页端"); !ok || b.Disabled {
+		t.Fatal("the desktop window should not block the web entry")
+	}
+}
 
 func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 	running := true
@@ -26,11 +97,11 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 					if err := screen.Click(mode); err != nil {
 						t.Fatal(err)
 					}
-					labels := []string{"检查版本", "选择应用…", "恢复上次安装", "检查管理器更新", "通过 npm 更新", "启动网页端", "启动 APP"}
+					labels := []string{"检查版本", "选择应用…", "检查管理器更新", modelsPage, "打开网页端", "启动 APP"}
 					if mode == localWorkspace {
-						labels = append(labels, "服务地址", "API Key", "默认模型", "获取模型", chatPage)
+						labels = append(labels, "服务地址", "API Key", "默认模型", "获取模型", "停止后台")
 					} else {
-						for _, name := range []string{"API Key", "模型配置", "服务地址", "获取模型", chatPage} {
+						for _, name := range []string{"API Key", "模型配置", "服务地址", "获取模型"} {
 							if screen.HasText(name) {
 								t.Errorf("original mode leaked %q", name)
 							}
@@ -42,7 +113,7 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 							t.Errorf("missing or clipped %s at %v", label, box)
 						}
 					}
-					for _, label := range []string{"更多选项", "更改模型", "设置"} {
+					for _, label := range []string{"更多选项", "更改模型", "设置", "恢复上次安装", "本机连接诊断"} {
 						if screen.HasText(label) {
 							t.Errorf("unexpected disclosure %s", label)
 						}
@@ -128,40 +199,39 @@ func TestLauncherKeyScope(t *testing.T) {
 	}
 }
 
-func TestDiagnosticFitsAndHasSeparateKey(t *testing.T) {
-	w := window{page: homePage, workspaceMode: localWorkspaceMode, prefs: modelPrefs{Base: "http://localhost:3425", Protocol: anthropicProtocol}}
+func TestModelLibraryHasSeparateKeyAndNoChat(t *testing.T) {
+	w := window{page: homePage, workspaceMode: localWorkspaceMode}
+	w.library.begin(-1)
 	w.modelKey.Value = "home-only"
 	screen := ui.NewTester(w.view, 690, 448)
-	if err := screen.Click(chatPage); err != nil {
+	if err := screen.Click(modelsPage); err != nil {
 		t.Fatal(err)
 	}
-	if w.diagnosticCredentials().Value != "" {
-		t.Fatal("home credential shared with diagnostic service")
+	if w.library.edit.key.Value != "" {
+		t.Fatal("home credential shared with model library")
 	}
-	if err := screen.Click("API Key"); err != nil {
+	clickControl(t, screen, ui.RoleTextField, "API Key")
+	screen.Type("catalog-only")
+	if w.library.edit.key.Value != "catalog-only" {
+		t.Fatal("catalog credentials not bound")
+	}
+	if err := screen.Click(localmodel.Anthropic); err != nil {
 		t.Fatal(err)
 	}
-	screen.Type("diagnostic-only")
-	if w.diagnosticCredentials().Mode != localmodel.XAPIKey || w.diagnosticCredentials().Value != "diagnostic-only" {
-		t.Fatal("diagnostic credentials not bound")
-	}
-	if err := screen.Click("接口协议"); err != nil {
+	if err := screen.Click(localmodel.OpenAI); err != nil {
 		t.Fatal(err)
 	}
-	if err := screen.Click(openAIProtocol); err != nil {
-		t.Fatal(err)
-	}
-	if w.diagnosticCredentials().Mode != localmodel.Bearer || w.diagnosticCredentials().Value != "" {
+	if w.library.edit.Protocol != localmodel.OpenAI || w.library.edit.key.Value != "" {
 		t.Fatal("protocol change retained old credential")
 	}
-	if b, ok := screen.AccessByRole(ui.RoleButton, "发送"); !ok || b.Offscreen || b.Bounds.H < 25 {
-		t.Fatal("send control clipped")
+	if b, ok := screen.AccessByRole(ui.RoleButton, "保存模型"); !ok || b.Offscreen || b.Bounds.H < 25 || screen.HasText("发送") {
+		t.Fatal("missing save or unexpected chat controls")
 	}
-	if err := screen.Click("返回启动页"); err != nil {
+	if err := screen.Click(homePage); err != nil {
 		t.Fatal(err)
 	}
-	if w.modelKey.Value != "home-only" {
-		t.Fatal("diagnostics replaced launcher credential")
+	if w.modelKey.Value != "home-only" || !screen.HasText("服务地址") {
+		t.Fatal("model library replaced launcher state")
 	}
 }
 

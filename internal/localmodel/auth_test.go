@@ -83,14 +83,14 @@ func TestAuthenticatedCatalogTLS(t *testing.T) {
 	}
 }
 
-func TestManualDiagnosticAuth(t *testing.T) {
+func TestModelLibraryAuth(t *testing.T) {
 	const secret = "test-session-credential"
 	for _, mode := range []string{Bearer, XAPIKey} {
 		t.Run(mode, func(t *testing.T) {
 			key := APIKey{Value: secret, Mode: mode}
-			catalog, send, path := key.Catalog, key.StreamChat, "/v1/messages"
+			protocol := Anthropic
 			if mode == Bearer {
-				catalog, send, path = key.OpenAICatalog, key.OpenAIStreamChat, "/v1/chat/completions"
+				protocol = OpenAI
 			}
 			var hits atomic.Int32
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,8 +108,8 @@ func TestManualDiagnosticAuth(t *testing.T) {
 					}
 					io.WriteString(w, `{"data":[{"id":"test-id"}]}`)
 				case 2:
-					if r.Method != "POST" || r.URL.RequestURI() != path {
-						t.Error("bad manual chat request")
+					if r.Method != "GET" || r.URL.RequestURI() != "/v1/models" {
+						t.Error("unexpected validation request")
 					}
 					raw, _ := io.ReadAll(r.Body)
 					if strings.Contains(string(raw), secret) {
@@ -122,11 +122,11 @@ func TestManualDiagnosticAuth(t *testing.T) {
 				}
 			}))
 			defer s.Close()
-			ids, err := catalog(t.Context(), s.URL)
+			ids, err := key.Catalog(t.Context(), s.URL, protocol)
 			if err != nil || len(ids) != 1 || hits.Load() != 1 {
 				t.Fatal("expected only catalog response")
 			}
-			if _, err := send(t.Context(), s.URL, ids[0], []Message{{Role: "user", Content: "test"}}, nil); err == nil || strings.Contains(err.Error(), secret) || hits.Load() != 2 {
+			if _, err := key.Catalog(t.Context(), s.URL, protocol); err == nil || strings.Contains(err.Error(), secret) || hits.Load() != 2 {
 				t.Error("expected redacted diagnostic failure")
 			}
 		})
