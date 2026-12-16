@@ -30,7 +30,10 @@ type officialRelease struct {
 	Version string
 	URL     string
 }
-type exchangeReceipt struct{ Before, After appIdentity }
+type exchangeReceipt struct {
+	Before, After appIdentity
+	Target        string
+}
 
 func trustedAsset(raw string) bool {
 	u, err := url.Parse(raw)
@@ -42,7 +45,9 @@ func trustedAsset(raw string) bool {
 	return len(parts) == 2 && parts[0] != "" && parts[1] == "Claude-Science-Desktop-darwin-arm64.zip"
 }
 
-var releaseHTTP = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// Metadata requests have their own short deadline. Allow slower connections
+// enough time to fetch the full desktop bundle on a first launch.
+var releaseHTTP = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func getRelease(ctx context.Context, address string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
@@ -141,16 +146,36 @@ func identifyApp(app string) (appIdentity, error) {
 	return id, nil
 }
 func appRunning(app string) (bool, error) {
+	running, _, err := macProcessState(app)
+	return running, err
+}
+func macProcessList() (string, error) {
 	b, err := exec.Command("/bin/ps", "-axww", "-o", "comm=").Output()
+	return string(b), err
+}
+func macProcessState(app string) (bool, bool, error) {
+	b, err := macProcessList()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), app+"/") {
-			return true, nil
+	any, desktop := processesAt(app, b)
+	return any, desktop, nil
+}
+
+func processesAt(app, list string) (anyRunning, desktop bool) {
+	if app == "" {
+		return false, false
+	}
+	for line := range strings.SplitSeq(list, "\n") {
+		executable := strings.TrimSpace(line)
+		if strings.HasPrefix(executable, app+"/") {
+			anyRunning = true
+			if executable == app+"/Contents/MacOS/ClaudeScience" {
+				desktop = true
+			}
 		}
 	}
-	return false, nil
+	return
 }
 func requireStopped(app string) error {
 	running, err := appRunning(app)
@@ -162,19 +187,35 @@ func requireStopped(app string) error {
 	}
 	return nil
 }
-func checkOfficial(ctx context.Context, app string) (updateState, error) {
+func checkMacInstallation(ctx context.Context, app string) (updateState, error) {
 	s := updateState{ChannelAvailable: true}
+	if _, err := os.Lstat(app); errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	} else if err != nil {
+		s.DetectedPath = app // Inaccessible is not the same as absent.
+		return s, err
+	}
+	s.DetectedPath = app
 	var err error
-	_, statErr := os.Lstat(app)
-	missing := errors.Is(statErr, os.ErrNotExist)
-	if !missing {
-		s.DetectedPath = app
-		s.Installed, err = identifyApp(app)
-		if err != nil {
-			return s, err
+	s.Installed, err = identifyApp(app)
+	if err != nil {
+		return s, err
+	}
+	s.Running, s.DesktopRunning, err = macProcessState(app)
+	if err == nil && s.Installed.Official {
+		if cli, e := bundledCLI(app); e == nil {
+			if active, port, e := instanceEndpoint(ctx, cli); e == nil {
+				s.InstancePort = port
+				s.LocalRunning = &active
+				s.Running = s.Running || active
+			}
 		}
 	}
-	s.Running, err = appRunning(app)
+	return s, err
+}
+
+func checkOfficial(ctx context.Context, app string) (updateState, error) {
+	s, err := checkMacInstallation(ctx, app)
 	if err != nil {
 		return s, err
 	}
@@ -182,14 +223,14 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 	if err != nil {
 		return s, err
 	}
-	s.Latest = r.Version
-	if missing {
-		s.Available = true
-		return s, nil
-	}
-	cmp, err := compareVersions(r.Version, s.Installed.Version)
-	s.Available = cmp > 0 || (cmp == 0 && !s.Installed.Official)
-	return s, err
+	s.setLatestMacRelease(r.Version)
+	return s, nil
+}
+
+func (s *updateState) setLatestMacRelease(version string) {
+	s.Latest = version
+	cmp, err := compareVersions(version, s.Installed.Version)
+	s.Available = s.DetectedPath == "" || (err == nil && (cmp > 0 || (cmp == 0 && !s.Installed.Official)))
 }
 
 func downloadApp(ctx context.Context, r officialRelease, dir string) (string, error) {
@@ -208,8 +249,14 @@ func downloadApp(ctx context.Context, r officialRelease, dir string) (string, er
 	}
 	n, copyErr := io.Copy(f, io.LimitReader(res.Body, maxArchive+1))
 	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || n > maxArchive {
-		return "", errors.New("安装包下载失败或超过大小限制")
+	if copyErr != nil {
+		return "", fmt.Errorf("官方安装包下载中断：%w", copyErr)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("无法保存官方安装包：%w", closeErr)
+	}
+	if n > maxArchive {
+		return "", errors.New("官方安装包超过大小限制")
 	}
 	if err := validateArchive(archive); err != nil {
 		return "", err
@@ -298,6 +345,10 @@ func swapApps(app, other string, current, desired appIdentity) error {
 	return nil
 }
 func installOfficial(ctx context.Context, app, expected string) (string, error) {
+	return installMacRelease(ctx, app, expected, false)
+}
+
+func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing bool) (string, error) {
 	var backup string
 	err := requireStopped(app)
 	if err != nil {
@@ -306,6 +357,12 @@ func installOfficial(ctx context.Context, app, expected string) (string, error) 
 	err = withUpdateLock(app, func(root string) error {
 		_, statErr := os.Lstat(app)
 		missing := errors.Is(statErr, os.ErrNotExist)
+		if statErr != nil && !missing {
+			return statErr
+		}
+		if onlyIfMissing && !missing {
+			return nil // The launch path verifies the app now present before use.
+		}
 		var before appIdentity
 		var err error
 		if !missing {
@@ -318,7 +375,7 @@ func installOfficial(ctx context.Context, app, expected string) (string, error) 
 		if err != nil {
 			return err
 		}
-		if r.Version != expected {
+		if !onlyIfMissing && r.Version != expected {
 			return errors.New("官方版本已变化，请重新检查更新")
 		}
 		cmp, _ := compareVersions(r.Version, before.Version)
@@ -352,7 +409,7 @@ func installOfficial(ctx context.Context, app, expected string) (string, error) 
 			}
 			return unix.RenameatxNp(unix.AT_FDCWD, candidate, unix.AT_FDCWD, app, unix.RENAME_EXCL)
 		}
-		raw, _ := json.Marshal(exchangeReceipt{before, after})
+		raw, _ := json.Marshal(exchangeReceipt{Before: before, After: after, Target: app})
 		if err := os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600); err != nil {
 			return err
 		}
@@ -388,6 +445,10 @@ func restoreOfficial(app string) (string, error) {
 			if err != nil || json.Unmarshal(b, &r) != nil || r.After != current {
 				continue
 			}
+			// Legacy receipts were only issued for the canonical filename.
+			if r.Target != "" && r.Target != app || r.Target == "" && filepath.Base(app) != "Claude Science.app" {
+				continue
+			}
 			saved := filepath.Join(dir, "Claude Science.app")
 			actual, err := identifyApp(saved)
 			if err != nil || actual != r.Before {
@@ -412,12 +473,5 @@ func installedPath() string {
 	return paths[0]
 }
 func launchOriginal(app string) error {
-	id, err := identifyApp(app)
-	if err != nil {
-		return err
-	}
-	if !id.Official {
-		return errors.New("当前安装使用本地签名。启动原版需要先安装官方签名的 Claude Science。")
-	}
-	return exec.Command("/usr/bin/open", app).Run()
+	return localInstanceAction(context.Background(), app, "launch-local")
 }

@@ -1,4 +1,4 @@
-// Package localmodel talks to an Anthropic-compatible API on a literal loopback address.
+// Package localmodel connects to model services chosen in Manager.
 package localmodel
 
 import (
@@ -23,6 +23,7 @@ type Message struct{ Role, Content string }
 
 const maxBody = 1 << 20
 
+var dnsLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$`)
 
 var client = &http.Client{
@@ -36,33 +37,46 @@ var client = &http.Client{
 }
 
 func endpoint(base, resource string) (string, error) {
+	return modelEndpoint(base, resource, false)
+}
+
+func modelEndpoint(base, resource string, remoteCatalog bool) (string, error) {
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(base, "?#%") {
-		return "", errors.New("invalid local API URL")
+		return "", errors.New("模型服务地址无效")
 	}
-	hostname := u.Hostname()
-	if strings.EqualFold(hostname, "localhost") {
+	hostname := strings.ToLower(u.Hostname())
+	if (u.Scheme == "http" || !remoteCatalog) && hostname == "localhost" {
 		hostname = "127.0.0.1"
 	}
-	ip, err := netip.ParseAddr(hostname)
-	if err != nil || !ip.IsLoopback() || ip.Zone() != "" {
-		return "", errors.New("local API requires a literal loopback address")
+	ip, ipErr := netip.ParseAddr(hostname)
+	if (ipErr != nil || !ip.IsLoopback()) && (!remoteCatalog || u.Scheme != "https") {
+		return "", errors.New("该地址需要使用远程 HTTPS 模型目录")
 	}
-	host := ip.String()
-	if ip.Is6() {
-		host = "[" + host + "]"
+	host := hostname
+	if ipErr != nil {
+		if strings.HasPrefix(u.Host, "[") || len(host) > 253 {
+			return "", errors.New("模型服务主机名无效")
+		}
+		for _, label := range strings.Split(host, ".") {
+			if !dnsLabel.MatchString(label) {
+				return "", errors.New("模型服务主机名无效")
+			}
+		}
+	} else if ip.Is6() {
+		host = "[" + ip.String() + "]"
 	}
 	if p := u.Port(); p != "" {
 		port, err := strconv.ParseUint(p, 10, 16)
 		if err != nil || port == 0 {
-			return "", errors.New("invalid local API port")
+			return "", errors.New("模型服务端口无效")
 		}
 		host += ":" + p
 	} else if strings.HasSuffix(u.Host, ":") {
-		return "", errors.New("empty local API port")
+		return "", errors.New("模型服务端口为空")
 	}
 	if ip.Is6() && !strings.HasPrefix(u.Host, "[") {
 		return "", errors.New("IPv6 address must be bracketed")
@@ -70,12 +84,12 @@ func endpoint(base, resource string) (string, error) {
 	switch strings.TrimSuffix(u.Path, "/") {
 	case "", "/v1":
 	default:
-		return "", errors.New("local API base must be an origin or /v1")
+		return "", errors.New("请填写模型服务地址，可带 /v1")
 	}
 	return u.Scheme + "://" + host + "/v1/" + resource, nil
 }
 
-func send(ctx context.Context, base, resource string, payload []byte, accept string) (*http.Response, error) {
+func (key APIKey) send(ctx context.Context, base, resource string, payload []byte, accept string) (*http.Response, error) {
 	address, err := endpoint(base, resource)
 	if err != nil {
 		return nil, err
@@ -93,11 +107,14 @@ func send(ctx context.Context, base, resource string, payload []byte, accept str
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if err := key.apply(req); err != nil {
+		return nil, err
+	}
 	return client.Do(req)
 }
 
 func request(ctx context.Context, base, resource string, payload []byte, result any) error {
-	res, err := send(ctx, base, resource, payload, "application/json")
+	res, err := (APIKey{}).send(ctx, base, resource, payload, "application/json")
 	if err != nil {
 		return err
 	}
@@ -129,21 +146,100 @@ func readJSON(res *http.Response, result any) error {
 
 // Catalog lists model IDs returned by the local models endpoint.
 func Catalog(ctx context.Context, base string) ([]string, error) {
-	var page struct {
-		Data    []struct{ ID string }
-		HasMore bool `json:"has_more"`
-	}
-	if err := request(ctx, base, "models", nil, &page); err != nil {
+	return (APIKey{}).Catalog(ctx, base)
+}
+
+func (key APIKey) Catalog(ctx context.Context, base string) ([]string, error) {
+	ids, err := key.catalog(ctx, base, "models", modelID)
+	return ids, key.safeError(err)
+}
+
+// CustomCatalog discovers a complete model directory. This path sends only a GET,
+// without redirects, cookies, inherited keys or proxy credentials.
+func CustomCatalog(ctx context.Context, base string) ([]string, error) {
+	return (APIKey{}).CustomCatalog(ctx, base)
+}
+
+func (key APIKey) CustomCatalog(ctx context.Context, base string) ([]string, error) {
+	return key.customCatalog(ctx, base, client)
+}
+
+func (key APIKey) customCatalog(ctx context.Context, base string, httpClient *http.Client) ([]string, error) {
+	address, err := modelEndpoint(base, "models?limit=100", true)
+	if err != nil {
 		return nil, err
 	}
-	if len(page.Data) == 0 || page.HasMore {
-		return nil, errors.New("模型服务未返回完整的非空目录，可直接填写模型 ID")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, errors.New("模型服务地址无效")
+	}
+	req.Header.Set("Accept", "application/json")
+	if key.Value == "" || key.Mode == XAPIKey {
+		req.Header.Set("anthropic-version", "2023-06-01")
+	}
+	if err := key.apply(req); err != nil {
+		return nil, err
+	}
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return nil, errors.New("连接失败，请检查地址、网络和 HTTPS 证书")
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("认证失败（HTTP %d），请检查 API Key、认证方式和模型权限", res.StatusCode)
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("模型目录返回 HTTP %d", res.StatusCode)
+	}
+	var page modelPage
+	if err := readJSON(res, &page); err != nil {
+		return nil, errors.New("模型目录格式无效或响应过大")
+	}
+	return page.ids(workspaceModelID, key.Value)
+}
+
+// WorkspaceCatalog uses the same page size and model IDs as the workspace daemon.
+func WorkspaceCatalog(ctx context.Context, base string) ([]string, error) {
+	return (APIKey{}).catalog(ctx, base, "models?limit=100", workspaceModelID)
+}
+
+var workspaceModelID = regexp.MustCompile(`^[!-~]{1,256}$`)
+
+func (key APIKey) catalog(ctx context.Context, base, resource string, validID *regexp.Regexp) ([]string, error) {
+	var page modelPage
+	res, err := key.send(ctx, base, resource, nil, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if err := readJSON(res, &page); err != nil {
+		return nil, err
+	}
+	return page.ids(validID, key.Value)
+}
+
+type modelPage struct {
+	Data    []struct{ ID string }
+	HasMore bool `json:"has_more"`
+}
+
+func (page modelPage) ids(validID *regexp.Regexp, secret string) ([]string, error) {
+	if page.HasMore {
+		return nil, errors.New("服务返回了分页模型目录，当前需要完整目录")
+	}
+	if len(page.Data) == 0 {
+		return nil, errors.New("服务未返回可选模型")
 	}
 	ids := make([]string, 0, len(page.Data))
+	seen := make(map[string]bool, len(page.Data))
 	for _, item := range page.Data {
-		if !modelID.MatchString(item.ID) {
-			return nil, errors.New("invalid model ID in catalog")
+		if secret != "" && strings.Contains(item.ID, secret) {
+			return nil, errors.New("模型目录包含敏感信息，已拒绝显示")
 		}
+		if !validID.MatchString(item.ID) || seen[item.ID] {
+			return nil, errors.New("模型目录含无效或重复的 model ID")
+		}
+		seen[item.ID] = true
 		ids = append(ids, item.ID)
 	}
 	return ids, nil

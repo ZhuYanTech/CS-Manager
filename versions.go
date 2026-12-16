@@ -38,6 +38,9 @@ type updateState struct {
 	Latest           string
 	Available        bool
 	Running          bool
+	DesktopRunning   bool  `json:"desktopRunning,omitempty"`
+	InstancePort     int   `json:"-"`
+	LocalRunning     *bool `json:"localRunning,omitempty"`
 }
 
 func versionParts(v string) ([3]int, error) {

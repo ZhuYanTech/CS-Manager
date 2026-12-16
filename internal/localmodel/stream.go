@@ -18,11 +18,16 @@ const maxEvent = 64 << 10
 // returns the joined text on success. A JSON reply is delivered in one call.
 // On error, previously delivered fragments may form an incomplete reply.
 func StreamChat(ctx context.Context, base, model string, history []Message, onText func(string)) (string, error) {
+	return (APIKey{}).StreamChat(ctx, base, model, history, onText)
+}
+
+func (key APIKey) StreamChat(ctx context.Context, base, model string, history []Message, onText func(string)) (result string, err error) {
+	defer func() { err = key.safeError(err) }()
 	payload, err := chatPayload(model, history, true)
 	if err != nil {
 		return "", err
 	}
-	res, err := send(ctx, base, "messages", payload, "text/event-stream, application/json")
+	res, err := key.send(ctx, base, "messages", payload, "text/event-stream, application/json")
 	if err != nil {
 		return "", err
 	}

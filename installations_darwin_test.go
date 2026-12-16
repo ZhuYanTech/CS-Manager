@@ -1,0 +1,115 @@
+package main
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestInventoryUsesVerifiedBundlePaths(t *testing.T) {
+	const bundle = "com.anthropic.claudescience"
+	const first = "/Applications/Claude Science.app"
+	const second = "/Users/test/Applications/CS older.app"
+	const third = "/Applications/Another.app"
+	apps := []mygo.InstalledApp{{ID: bundle, Path: second}, {ID: bundle, Path: first}, {ID: bundle, Path: first}, {ID: bundle, Path: "/Applications/.cs-manager-backups/Backup.app"}, {ID: bundle, Path: "/Applications/Local.app"}, {ID: bundle, Path: "/Applications/Broken.app"}, {ID: "something.else", Path: "/Applications/Other.app"}}
+	seen := map[string]int{}
+	builds := installedBuilds(apps, []string{third, second}, func(path string) (appIdentity, error) {
+		seen[path]++
+		switch path {
+		case first, third:
+			return pinnedEscapeSourceIdentity(), nil
+		case second:
+			return appIdentity{Version: "0.1.9", Official: true}, nil
+		case "/Applications/Local.app":
+			return appIdentity{Version: "0.1.99"}, nil
+		case "/Applications/Broken.app":
+			return appIdentity{}, errors.New("bad signature")
+		default:
+			t.Errorf("unexpected path %s", path)
+			return appIdentity{}, errors.New("unexpected")
+		}
+	})
+	if len(builds) != 3 || builds[2].path != second || seen[first] != 1 || seen[second] != 1 {
+		t.Fatalf("scan=%v inspected=%v", builds, seen)
+	}
+	w := window{path: first, macLauncher: macLauncher{builds: builds}}
+	labels := w.buildLabels()
+	if labels[0] == labels[1] || labels[2] != "0.1.9" || w.selectedBuild() != 1 {
+		t.Fatalf("ambiguous versions %v", labels)
+	}
+	list := first + "/Contents/Resources/bin/claude-science\n" + second + "/Contents/MacOS/ClaudeScience\n"
+	if any, desktop := processesAt(first, list); !any || desktop {
+		t.Fatal("daemon alone is not an APP")
+	}
+	if _, desktop := processesAt(second, list); !desktop {
+		t.Fatal("exact desktop not detected")
+	}
+	if otherActiveBuild(builds, first, list) != second {
+		t.Fatal("conflicting version missed")
+	}
+	if any, _ := processesAt(first, strings.ReplaceAll(list, first, first+"-other")); any {
+		t.Fatal("prefix matched different bundle")
+	}
+}
+
+func TestEachLauncherLocksOnlyItsOpenEntry(t *testing.T) {
+	const path = "/Applications/Claude Science.app"
+	p := escapePrefs{Base: "http://127.0.0.1:3000", Model: "test-model"}
+	running := true
+	for _, mode := range []int{officialWorkspaceMode, localWorkspaceMode} {
+		w := window{ready: true, path: path, workspaceMode: mode, page: homePage, escape: p, escapeSaved: p,
+			state:       updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: path, LocalRunning: &running},
+			escapeState: workspaceState{Running: true, Configured: true}}
+		screen := ui.NewTester(w.view, 690, 448)
+		for _, pair := range [][2]bool{{false, false}, {true, false}, {true, true}, {false, true}, {false, false}} {
+			w.state.DesktopRunning = mode == officialWorkspaceMode && pair[0]
+			w.workspaces = nil
+			if mode == localWorkspaceMode && pair[0] {
+				w.workspaces = map[string]*mygo.Window{localWorkspace: new(mygo.Window)}
+			}
+			w.web[mode] = pair[1]
+			w.web[1-mode] = true
+			screen.Frame()
+			for i, labels := range [][2]string{{"启动 APP", "APP 运行中"}, {"启动网页端", "网页端运行中"}} {
+				label := labels[0]
+				if pair[i] {
+					label = labels[1]
+				}
+				a, ok := screen.AccessByRole(ui.RoleButton, label)
+				if !ok || a.Disabled != pair[i] || a.Offscreen {
+					t.Fatalf("mode=%d active=%v %s disabled=%t found=%t", mode, pair, label, a.Disabled, ok)
+				}
+			}
+		}
+	}
+}
+
+func TestMissingInstallAndUpgradePrompt(t *testing.T) {
+	w := window{page: homePage, ready: true}
+	screen := ui.NewTester(w.view, 690, 448)
+	for _, name := range []string{"启动 APP", "启动网页端"} {
+		a, ok := screen.AccessByRole(ui.RoleButton, name)
+		if !ok || !a.Disabled {
+			t.Fatalf("offered %s without installation", name)
+		}
+	}
+	if a, ok := screen.AccessByRole(ui.RoleButton, "安装官方版"); !ok || a.Disabled {
+		t.Fatal("missing install action")
+	}
+	w.state = updateState{Installed: appIdentity{Official: true, Version: "0.1.75"}, DetectedPath: "/Applications/CS.app"}
+	w.state.setLatestMacRelease("0.1.76")
+	screen.Frame()
+	if err := screen.Click("升级安装"); err != nil || w.confirm != "install" {
+		t.Fatal("missing explicit upgrade confirmation")
+	}
+	screen.Key(0, ui.KeyEscape)
+	w.state.Installed = pinnedEscapeSourceIdentity()
+	w.state.setLatestMacRelease("0.1.76")
+	screen.Frame()
+	if screen.HasText("升级安装") || !screen.HasText("已是最新") {
+		t.Fatal("unexpected upgrade at current version")
+	}
+}

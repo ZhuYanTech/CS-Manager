@@ -95,6 +95,8 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 	return s, nil
 }
 
+func localInstanceAction(_ context.Context, path, _ string) error { return launchOriginal(path) }
+
 func launchOriginal(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

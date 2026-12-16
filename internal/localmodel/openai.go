@@ -10,7 +10,7 @@ import (
 	"net/http"
 )
 
-func openAIRequest(ctx context.Context, base, resource string, payload []byte) (*http.Response, error) {
+func (key APIKey) openAIRequest(ctx context.Context, base, resource string, payload []byte) (*http.Response, error) {
 	address, err := endpoint(base, resource)
 	if err != nil {
 		return nil, err
@@ -27,34 +27,32 @@ func openAIRequest(ctx context.Context, base, resource string, payload []byte) (
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if err := key.apply(req); err != nil {
+		return nil, err
+	}
 	return client.Do(req)
 }
 
 // OpenAICatalog lists the model IDs advertised by a local OpenAI-compatible API.
 func OpenAICatalog(ctx context.Context, base string) ([]string, error) {
-	res, err := openAIRequest(ctx, base, "models", nil)
+	return (APIKey{}).OpenAICatalog(ctx, base)
+}
+
+func (key APIKey) OpenAICatalog(ctx context.Context, base string) (ids []string, err error) {
+	defer func() { err = key.safeError(err) }()
+	res, err := key.openAIRequest(ctx, base, "models", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
-	var page struct {
-		Data    []struct{ ID string }
-		HasMore bool `json:"has_more"`
-	}
+	var page modelPage
 	if err := readJSON(res, &page); err != nil {
 		return nil, err
 	}
 	if len(page.Data) == 0 || page.HasMore {
 		return nil, errors.New("模型服务未返回完整的非空目录，可直接填写模型 ID")
 	}
-	ids := make([]string, 0, len(page.Data))
-	for _, item := range page.Data {
-		if !modelID.MatchString(item.ID) {
-			return nil, errors.New("invalid model ID in catalog")
-		}
-		ids = append(ids, item.ID)
-	}
-	return ids, nil
+	return page.ids(modelID, key.Value)
 }
 
 type openAIChoice struct {
@@ -93,11 +91,16 @@ func (c *openAICompletion) choice() (*openAIChoice, error) {
 // choice zero. A JSON reply is delivered in one call. On failure, fragments
 // already delivered may be incomplete and the returned text is empty.
 func OpenAIStreamChat(ctx context.Context, base, model string, history []Message, onText func(string)) (string, error) {
+	return (APIKey{}).OpenAIStreamChat(ctx, base, model, history, onText)
+}
+
+func (key APIKey) OpenAIStreamChat(ctx context.Context, base, model string, history []Message, onText func(string)) (result string, err error) {
+	defer func() { err = key.safeError(err) }()
 	payload, err := chatPayload(model, history, true)
 	if err != nil {
 		return "", err
 	}
-	res, err := openAIRequest(ctx, base, "chat/completions", payload)
+	res, err := key.openAIRequest(ctx, base, "chat/completions", payload)
 	if err != nil {
 		return "", err
 	}

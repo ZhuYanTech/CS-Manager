@@ -128,6 +128,13 @@ func ensureDeps(ctx context.Context) error {
 	}
 	return nil
 }
+func localInstanceAction(_ context.Context, p, action string) error {
+	if action == "launch-local" {
+		action = "launch"
+	}
+	return linuxAction(action, p)
+}
+
 func launchOriginal(p string) error { return linuxAction("launch", p) }
 func linuxAction(action, p string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

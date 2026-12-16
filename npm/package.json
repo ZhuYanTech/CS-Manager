@@ -1,6 +1,6 @@
 {
   "name": "@cretu/cs-manager",
-  "version": "1.3.0",
+  "version": "1.4.4",
   "description": "CS Manager for macOS arm64, Linux x64 and Windows x64",
   "repository": { "type": "git", "url": "git+https://github.com/Cretu/CS-Manager.git" },
   "bin": { "cs-manager": "bin/cs-manager.js" },

@@ -1,13 +1,22 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
+	"runtime"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestNavigateToLocalWorkspace(t *testing.T) {
 	w := window{page: homePage}
 	screen := ui.NewTester(w.view, 850, 640)
+	if runtime.GOOS != "darwin" {
+		if err := screen.Click(aboutPage); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := screen.Click("自定义模型"); err != nil {
+		t.Fatal(err)
+	}
 	if err := screen.Click(chatPage); err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +27,11 @@ func TestNavigateToLocalWorkspace(t *testing.T) {
 	if !ok || !el.Disabled {
 		t.Fatal("empty message must not be sendable")
 	}
-	if err := screen.Click(aboutPage); err != nil {
+	back := aboutPage
+	if runtime.GOOS == "darwin" {
+		back = "返回启动页"
+	}
+	if err := screen.Click(back); err != nil {
 		t.Fatal(err)
 	}
 	if !screen.HasText("检查管理器更新") {

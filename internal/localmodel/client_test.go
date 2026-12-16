@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -50,6 +51,80 @@ func TestConversation(t *testing.T) {
 	text, err := Chat(context.Background(), s.URL, ids[0], []Message{{"user", "hello"}, {"assistant", "hi"}, {"user", "again"}})
 	if err != nil || text != "hello again" {
 		t.Fatalf("Chat = %q, %v", text, err)
+	}
+}
+
+func TestWorkspaceCatalogMatchesDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"model ID", `{"data":[{"id":"@local/model"}]}`, []string{"@local/model"}},
+		{"duplicate", `{"data":[{"id":"model"},{"id":"model"}]}`, nil},
+		{"pagination", `{"data":[{"id":"model"}],"has_more":true}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.RequestURI() != "/v1/models?limit=100" {
+					t.Errorf("unexpected catalog request: %s", r.URL.RequestURI())
+				}
+				io.WriteString(w, tc.body)
+			}))
+			defer s.Close()
+			for _, catalog := range []func(context.Context, string) ([]string, error){WorkspaceCatalog, CustomCatalog} {
+				ids, err := catalog(t.Context(), s.URL)
+				if !reflect.DeepEqual(ids, tc.want) || (err == nil) != (tc.want != nil) {
+					t.Fatalf("catalog = %v, %v; want %v", ids, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestCustomCatalogRemoteTLS(t *testing.T) {
+	var hits atomic.Int32
+	var redirect atomic.Bool
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/v1/models?limit=100" || r.ContentLength != 0 {
+			t.Error("discovery sent a request other than a catalog GET")
+		}
+		for _, h := range []string{"Authorization", "X-Api-Key", "Cookie", "Proxy-Authorization"} {
+			if r.Header.Get(h) != "" {
+				t.Error("unexpected credential header")
+			}
+		}
+		if redirect.Load() {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"fixture-model"}]}`)
+	}))
+	defer s.Close()
+	// Test the certificate's real DNS SAN with only the TCP connection routed to the fixture.
+	host := s.Certificate().DNSNames[0]
+	transport := s.Client().Transport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, s.Listener.Addr().String())
+	}
+	h := &http.Client{Transport: transport, CheckRedirect: client.CheckRedirect}
+	base := "https://" + host
+	ids, err := (APIKey{}).customCatalog(t.Context(), base, h)
+	if err != nil || !reflect.DeepEqual(ids, []string{"fixture-model"}) {
+		t.Fatalf("catalog = %v, %v", ids, err)
+	}
+	redirect.Store(true)
+	if _, err := (APIKey{}).customCatalog(t.Context(), base, h); err == nil || hits.Load() != 2 {
+		t.Fatal("redirect followed or accepted")
+	}
+	if _, err := (APIKey{}).customCatalog(t.Context(), "https://wrong.invalid", h); err == nil || hits.Load() != 2 {
+		t.Fatal("accepted mismatched certificate")
+	}
+	for _, base := range []string{"http://example.test", "https://user@example.test", "https://[example.test]", "https://example.test?x", "https://example.test/#x", "https://example.test:0"} {
+		if _, err := (APIKey{}).customCatalog(t.Context(), base, h); err == nil || hits.Load() != 2 {
+			t.Fatal("invalid address reached provider")
+		}
 	}
 }
 

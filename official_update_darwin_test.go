@@ -40,6 +40,12 @@ func TestOfficialFeedSelectsCurrentAndRejectsForeignURL(t *testing.T) {
 
 // Opt-in installation rehearsal, confined to a temporary copy of an official application.
 func TestOfficialUpdateAndRestore(t *testing.T) {
+	if archive := os.Getenv("CS_TEST_SIGNED_ARCHIVE"); archive != "" {
+		original := releaseHTTP.Transport
+		releaseHTTP.Transport = cachedMacArchive(archive)
+		defer func() { releaseHTTP.Transport = original }()
+		t.Log("using live feed plus locally archived signed application")
+	}
 	old := os.Getenv("CS_TEST_OFFICIAL_UPGRADE_FROM")
 	if old == "" {
 		t.Skip("requires a signed old release and access to the official feed")
@@ -76,6 +82,17 @@ func TestOfficialUpdateAndRestore(t *testing.T) {
 	if _, err := installOfficial(ctx, app, s.Latest); err == nil {
 		t.Fatal("offered reinstall")
 	}
+	other := filepath.Join(dir, "Other.app")
+	if err := exec.Command("/usr/bin/ditto", app, other).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if copyID, err := identifyApp(other); err != nil || copyID != now {
+		t.Fatal("copy does not match")
+	}
+	if _, err := restoreOfficial(other); err == nil {
+		t.Fatal("rollback crossed application paths")
+	}
+	t.Log("prevented restore of same version from a different app path")
 	v, err := restoreOfficial(app)
 	if err != nil || v != oldID.Version {
 		t.Fatal(v, err)

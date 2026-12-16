@@ -71,6 +71,16 @@ func upgradeManager(ctx context.Context, expected string) error {
 }
 
 type modelPrefs struct{ Base, Model, Protocol string }
+type escapePrefs struct{ Base, Model, Source string }
+
+// Workspace state describes the verified candidate, independently of unsaved edits.
+type workspaceState struct {
+	Port       int
+	Configured bool
+	Running    bool
+	Unknown    bool
+	Model      string
+}
 
 const anthropicProtocol = "Anthropic Messages"
 const openAIProtocol = "OpenAI Chat Completions"
@@ -132,8 +142,8 @@ func cli(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(s)
-	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "start" || args[0] == "stop"):
-		return linuxAction(args[0], p)
+	case len(args) == 1 && (args[0] == "launch-local" || (runtime.GOOS != "windows" && (args[0] == "start" || args[0] == "stop"))):
+		return localInstanceAction(ctx, p, args[0])
 	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "install" || args[0] == "update"):
 		_, err := installOfficial(ctx, p, "")
 		return err
@@ -148,6 +158,6 @@ func cli(args []string) error {
 	case len(args) == 1 && args[0] == "launch":
 		return launchOriginal(p)
 	default:
-		return errors.New("用法：cs-manager [--version | check-update | install 版本 | update 版本 | restore | launch]")
+		return errors.New("用法：cs-manager [--version | check-update | install 版本 | update 版本 | restore | launch | launch-local | start | stop]")
 	}
 }
