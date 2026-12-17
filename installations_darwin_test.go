@@ -20,7 +20,7 @@ func TestInventoryUsesVerifiedBundlePaths(t *testing.T) {
 		seen[path]++
 		switch path {
 		case first, third:
-			return pinnedEscapeSourceIdentity(), nil
+			return pinnedSource(), nil
 		case second:
 			return appIdentity{Version: "0.1.9", Official: true}, nil
 		case "/Applications/Local.app":
@@ -57,12 +57,12 @@ func TestInventoryUsesVerifiedBundlePaths(t *testing.T) {
 
 func TestBrowserRemainsAvailableWhileRunning(t *testing.T) {
 	const path = "/Applications/Claude Science.app"
-	p := escapePrefs{Base: "http://127.0.0.1:3000", Model: "test-model"}
+	p := workspacePrefs{Base: "http://127.0.0.1:3000", Model: "test-model"}
 	running := true
 	for _, mode := range []int{officialWorkspaceMode, localWorkspaceMode} {
-		w := window{ready: true, path: path, workspaceMode: mode, page: homePage, escape: p, escapeSaved: p,
-			state:       updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: path, LocalRunning: &running},
-			escapeState: workspaceState{Running: true, Configured: true}}
+		w := window{ready: true, path: path, workspaceMode: mode, page: homePage, draft: p, saved: p,
+			state:     updateState{Installed: pinnedSource(), DetectedPath: path, LocalRunning: &running},
+			workspace: workspaceState{Running: true, Configured: true}}
 		screen := ui.NewTester(w.view, 690, 448)
 		for _, app := range []bool{false, true, false} {
 			w.state.DesktopRunning = mode == officialWorkspaceMode && app
@@ -107,7 +107,7 @@ func TestMissingInstallAndUpgradePrompt(t *testing.T) {
 		t.Fatal("missing explicit upgrade confirmation")
 	}
 	screen.Key(0, ui.KeyEscape)
-	w.state.Installed = pinnedEscapeSourceIdentity()
+	w.state.Installed = pinnedSource()
 	w.state.setLatestMacRelease("0.1.76")
 	screen.Frame()
 	if screen.HasText("升级安装") || !screen.HasText("已是最新") {

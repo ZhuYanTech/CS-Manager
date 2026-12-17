@@ -24,7 +24,7 @@ func openMacWeb(target string) error {
 }
 
 // doMacInstance verifies the selected application before calling this.
-func openOfficialWeb(ctx context.Context, app string) error {
+func openOfficialWeb(ctx context.Context, app string, beforeOpen func()) error {
 	cli, err := bundledCLI(app)
 	if err != nil {
 		return err
@@ -33,21 +33,26 @@ func openOfficialWeb(ctx context.Context, app string) error {
 	if err != nil {
 		return err
 	}
+	if beforeOpen != nil {
+		beforeOpen()
+	}
 	return openMacWeb(target)
 }
 
 // Use the CLI-issued, short-lived link for the exact running origin. Never
 // persist it, print it, or put it on another process's command line.
 func localWindowURL(ctx context.Context, cli string) (string, error) {
-	if err := controlInstance(ctx, cli, "start"); err != nil {
+	startup, stop := context.WithTimeout(ctx, 45*time.Second)
+	port, err := ensureInstance(startup, cli)
+	stop()
+	if err != nil {
 		return "", err
+	}
+	if port < 1 || port > 65535 {
+		return "", errors.New("无法核实本地实例的监听端口")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	running, port, err := instanceEndpoint(ctx, cli)
-	if err != nil || !running || port < 1 || port > 65535 {
-		return "", errors.New("无法核实本地实例的监听端口")
-	}
 	raw, err := instanceCommand(ctx, cli, "url").Output()
 	if err != nil {
 		return "", errors.New("无法获取本地实例的临时链接")

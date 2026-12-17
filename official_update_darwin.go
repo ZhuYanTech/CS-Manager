@@ -124,7 +124,10 @@ func identifyApp(app string) (appIdentity, error) {
 		return id, err
 	}
 	args := []string{"--verify", "--deep", "--strict", "--architecture", "arm64"}
-	if err := exec.Command("/usr/bin/codesign", append(slices.Clone(args), app)...).Run(); err != nil {
+	// The publisher check already verifies the entire bundle. Only fall back to
+	// a generic integrity check when identifying a locally signed installation.
+	id.Official = exec.Command("/usr/bin/codesign", append(args, "-R", publisher, app)...).Run() == nil
+	if !id.Official && exec.Command("/usr/bin/codesign", append(args, app)...).Run() != nil {
 		return id, errors.New("应用包没有通过完整性校验")
 	}
 	b, err := exec.Command("/usr/bin/codesign", "-dvvv", app).CombinedOutput()
@@ -139,7 +142,6 @@ func identifyApp(app string) (appIdentity, error) {
 	if id.CDHash == "" {
 		return id, errors.New("未找到签名指纹")
 	}
-	id.Official = exec.Command("/usr/bin/codesign", append(args, "-R", publisher, app)...).Run() == nil
 	return id, nil
 }
 func appRunning(app string) (bool, error) {
@@ -199,8 +201,15 @@ func checkMacInstallation(ctx context.Context, app string) (updateState, error) 
 		s.Installed = appIdentity{}
 		return s, err
 	}
+	return inspectMacInstallation(ctx, app, s.Installed)
+}
+
+// The caller has just authenticated this bundle in the same scan.
+func inspectMacInstallation(ctx context.Context, app string, id appIdentity) (updateState, error) {
+	s := updateState{ChannelAvailable: true, DetectedPath: app, Installed: id}
 	_, before, _ := matchingBackup(backupRoot(app), app, s.Installed, false)
 	s.backupVersion = before.Version
+	var err error
 	s.Running, s.DesktopRunning, err = macProcessState(app)
 	if err == nil && s.Installed.Official {
 		if cli, e := bundledCLI(app); e == nil {

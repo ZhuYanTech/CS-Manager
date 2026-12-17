@@ -15,6 +15,7 @@ Linux 图形界面需要桌面会话及 GTK 3 运行库。无图形会话也能�
 - **Mac 原版模式** 「启动 APP」打开所选官方应用，登录和钥匙串授权由官方应用管理。「启动网页端」通过所选版本的本机服务在系统默认浏览器中打开工作区。也可使用 `cs-manager launch` 启动官方 APP，`cs-manager launch-local` 打开网页端，`cs-manager start` 和 `cs-manager stop` 控制后台。
 - **Mac 自定义模型** 选择已验签的官方 0.1.76，在「自定义模型」中填写本机 HTTP 服务地址，点「获取模型」并选择默认模型。可使用支持 Anthropic Messages 且无需密钥的本机服务。「启动 APP」打开独立 MyGo 窗口，「启动网页端」通过默认浏览器访问同一隔离后台。已保存的配置可直接复用。更改配置后，先在后台空闲时点「停止后台」，再启动生效。
 - **两端同时使用** 两种模式都可先开 APP 或网页端。后台启动后，随时点击「打开网页端」即可再次访问当前工作区。每次点击都会获取新的一次性链接，复用正在运行的后台。管理器显示 APP 和后台状态，不跟踪浏览器标签页。
+- **Mac 启动进度** 首页底部显示当前步骤、具体操作和已用时间。首次使用自定义模型或更换配置时会构建并签名运行组件。后续启动会校验并复用匹配的组件。
 - **共享项目文件夹** 在 Mac 自定义工作区的会话中，点「+」→「Your files」→「Grant folder…」。用「Choose folder…」选择本机或外接盘上的项目文件夹，也可粘贴完整路径。默认只读，点击「Grant this folder」后才会申请访问。可在「Your files」调整或撤销权限。
 - **自定义模型目录** 地址可带 `/v1`。远程 HTTPS 或需 API Key 的服务仅支持获取和选择模型。可选择 `Bearer` 或 `x-api-key`，密钥仅保留在当前会话，更改地址后清空。每次获取只请求 `GET /v1/models?limit=100`。详见[启动模式说明](docs/local-workspace.md)。
 - **菜单栏与系统托盘** 可从图标唤回窗口、检查状态、管理模型、复制首选模型 ID 或检查更新。Mac 检测到官方签名后，可在「原版模式」和「自定义模型」子菜单中启动 APP 或打开网页端。关闭管理器窗口会保留输入并隐藏到托盘。要完全退出，请选择「退出 CS Manager」。Linux 需要桌面支持 AppIndicator，无法创建图标时关闭窗口会退出管理器。
@@ -29,7 +30,7 @@ Linux 图形界面需要桌面会话及 GTK 3 运行库。无图形会话也能�
 
 ## 构建与验证
 
-使用 `go.mod` 指定的 Go 版本。测试还需要 Python 3 和 Node.js。Apple Silicon Mac 上运行 `GOTOOLCHAIN=local make build` 可生成本机临时签名的应用。以下命令用于测试和打包三个发布目标。
+使用 `go.mod` 指定的 Go 版本。在 Apple Silicon Mac 上运行 `GOTOOLCHAIN=local make build` 可生成本机临时签名的应用。自定义工作区由 Go 构建、验证和管理，启动时无需系统 Python 或 Node.js。完整测试和 npm 分发需要 Node.js。隔离启动、文件夹授权和重启测试见[本机复测](docs/local-workspace.md#在本机复测)。
 
 ```sh
 make test

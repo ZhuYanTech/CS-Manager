@@ -10,6 +10,8 @@
 
 两种模式均可先开 APP 或网页端。APP 或后台启动后，点「打开网页端」复用当前后台。只打开网页时，仍可点「启动 APP」。菜单栏的两个模式子菜单也有这两个入口。
 
+启动时，首页底部显示当前操作、步骤和已用时间。实心段表示已完成的步骤，滑动段表示正在进行的步骤。首次使用自定义模型或更换配置时，需要先构建并签名运行组件。再次启动会验证并复用已有组件。已运行的工作区可直接连接。
+
 网页端启动后，「打开网页端」仍然可点。每次点击都会为当前后台签发新的一次性链接，交给系统默认浏览器。已运行的自定义工作区使用上次启动时的配置，重新打开网页不会应用或丢弃首页尚未保存的更改。
 
 管理器分开检测 APP 和后台，启动页回到前台时立即检查，可见时每三秒刷新。APP 状态取自官方进程或 MyGo 窗口。管理器不读取浏览器标签页，关掉网页也可以再次访问运行中的后台。
@@ -49,27 +51,35 @@ API Key 仅保存在当前会话内。更换地址会清除密钥和输入框撤
 
 备份时先停止后台，再将 `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science` 整个目录保存到安全位置。请保留原密钥和数据库的对应关系。密钥缺失或损坏时，从同一份备份恢复，避免自行生成新密钥。
 
-官方 macOS arm64 0.1.76 应用是只读来源。构建器核验官方签名与固定指纹，提取 CLI 和内嵌网页，应用版本匹配的变更，再对 CLI 和资源包签名。Manager 检查原生会话、模型设置与冷重启。构建回执仅列出实际完成的检查。产物只含 CLI、网页资源和运行设置。旧独立桌面构建工具留在源码中供历史复现，其模块不嵌入 Manager。
+Go 构建器只读访问官方 macOS arm64 0.1.76 应用，校验签名与固定指纹，提取 CLI 和内嵌网页，应用版本匹配的变更，再对 CLI 和资源包签名。构建与启停无需系统 Python 或 Node.js。网页和 CLI 内部仍使用 JavaScript，分别由浏览器或 WebView 和 CLI 自带的引擎执行。
 
-本地 API 模式使用 `~/Library/Application Support/CS Manager/escape-workspace` 下的专用数据目录。后台仅绑定回环，不启用候选自动更新。MyGo 页面禁用 Manager 绑定，两个模式各用独立的内存会话。每次打开可获取新的短时链接，浏览器和 MyGo 分别建立会话。停止前验证本地守护进程身份与活动任务。切换到本地推理后，内置环境的自动预置关闭。原生工具仍按工作区审批流程运行。
+管理器在独立的进程会话中直接启动自定义后台。签发一次性链接前会核对实际进程、回环监听端口和服务就绪状态。关闭管理器后后台可继续运行。临时工作区的会话、模型设置和两轮冷启动验证由下方的隔离测试执行。
 
-## 验证状态
+运行包修订号为 7。首次启动会在旧后台停止后重建运行包，继续使用原有数据目录与私有密钥。若旧后台仍在运行，请先保存工作并点「停止后台」。管理器核对后台身份和活动任务后，通过本机会话请求正常停机。工作区占用期间，维护锁阻止替换运行包。
 
-此前用户在 Safari 复测了合成 A/B 选模和已配置回环服务的文本往返。该独立候选另有原生 `read_file` 往返记录。上一版 Manager 的 CLI 运行包用私有临时目录和合成 API 验证了签名、CLI 一次性链接、原生会话、模型设置、网页、合成对话和冷重启后的设置。旧候选的真实服务证据与新版运行包的合成证据分别对应各自环境。
-
-上一轮本机使用 Go 1.27.5 和 MyGo v0.10.0 构建了签名的 CS Manager 1.4.1。`make test`、签名校验和隔离 MyGo 端到端测试均已通过。实机测试从 Manager 获取两项模型目录并首次准备工作区。MyGo 窗口自动进入 Projects，从 Example project 新建会话，分别从输入框发送两条合成消息，中途通过模型菜单从 A 切到 B。两条回复出现在同一会话，合成服务记录的实际请求模型与两轮选择一致。通过 Manager 停止后重新打开，新后台恢复 Projects 和停止前的默认模型，最后从 Manager 停止。
+后台只监听回环地址，关闭自动更新和内置环境的自动预置。MyGo 页面禁用 Manager 绑定，两种启动模式各自使用独立的内存会话。原生工具仍按工作区审批流程运行。
 
 ## 在本机复测
 
-在 Apple Silicon Mac 的桌面会话中，使用项目的 Go 工具链和系统 Python 3。以下用例均只操作 Manager 原生窗口，不启动 Projects。
+在 Apple Silicon Mac 的桌面会话中，从项目根目录运行。测试在私有临时目录构建带 `e2e` 标签的 Manager，使用隔离的用户目录、自动化套接字和合成模型服务。常规 `make build` 不包含自动化插件。
 
 ```sh
-GOTOOLCHAIN=local /usr/bin/python3 -I -B tests/run_manager_e2e.py --catalog-only
-GOTOOLCHAIN=local /usr/bin/python3 -I -B tests/run_manager_e2e.py --catalog-only --inspect-installed --compact-dark
+CS_MANAGER_E2E=catalog go test -count=1 -v ./tests/managere2e
+CS_MANAGER_E2E=compact CS_MANAGER_E2E_INSPECT_INSTALLED=1 go test -count=1 -v ./tests/managere2e
 ```
 
-默认使用空安装目录。加上 `--inspect-installed` 可显示检测到的系统安装及签名。加上 `--compact-dark` 可验证深色主题下的 690 × 480 窗口。用例在私有目录中构建带 `e2e` 标签的临时 Manager，使用隔离的用户目录、自动化套接字及合成模型服务。它依次验证匿名获取、错误密钥、两种鉴权方式和换地址后的密钥重置。五次点击共发出五次目录 GET，请求记录和截图保存在测试输出目录中。
+以上两项仅验证原生窗口和目录请求，覆盖匿名访问、错误密钥、两种鉴权方式、密钥遮罩以及更换地址时清空密钥。`compact` 使用 690 × 480 的深色窗口。设置 `CS_MANAGER_E2E_INSPECT_INSTALLED=1` 会读取本机安装及签名。
 
-安装官方 0.1.76 后，可运行 `GOTOOLCHAIN=local /usr/bin/python3 -I -B tests/run_manager_e2e.py --entries`。用例先启动网页端，再次访问，启动独立 APP，检查打开 APP 和编辑模型配置后能否继续访问同一后台，最后停止测试后台。测试在交给系统浏览器前截获链接，核对端口和链接唯一性，避免打开个人浏览器或写入登录链接。
+安装官方 0.1.76 后可运行以下测试。窗口用例还可通过 `CS_MANAGER_E2E_SOURCE` 指定该版本的应用路径。
 
-`TestAuthenticatedCatalogTLS` 和 `TestCustomCatalogRemoteTLS` 使用本机 TLS 服务模拟非回环域名，覆盖主机名匹配、错误证书与拒绝重定向。`make build` 的日常版本不包含自动化插件。
+```sh
+CS_MANAGER_E2E=entries go test -count=1 -v ./tests/managere2e
+CS_MANAGER_E2E=full go test -count=1 -v ./tests/managere2e
+CS_TEST_MANAGER_RESTART=1 go test -count=1 -v -run '^TestManagerPrivateKeyColdRestart$' .
+CS_TEST_PINNED_OFFICIAL=1 make test
+```
+
+- `entries` 检查启动进度、APP 与网页端共用后台、重复访问和保留配置草稿。登录链接在交给系统浏览器前截获，避免打开个人浏览器。
+- `full` 在 Projects 的同一会话中切换两个合成模型，检查文件夹授权范围、重启后的只读授权和默认模型，最后正常停机。
+- `TestManagerPrivateKeyColdRestart` 核对两次冷启动的密钥文件、维护锁、模型目录请求、身份认证、页面资源和设置持久化。
+- `CS_TEST_PINNED_OFFICIAL=1` 启用指定版本的资源转换和脚本检查。完整测试需要 Node.js。

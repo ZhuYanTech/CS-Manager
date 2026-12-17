@@ -28,6 +28,9 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func ValidID(id string) bool { return modelID.MatchString(id) }
 
+// ValidWorkspaceID uses the same printable ASCII range as the local catalog.
+func ValidWorkspaceID(id string) bool { return workspaceModelID.MatchString(id) }
+
 var client = &http.Client{
 	Timeout: 10 * time.Second,
 	Transport: &http.Transport{

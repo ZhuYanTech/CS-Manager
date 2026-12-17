@@ -40,7 +40,7 @@ test('catalog, saved selection, concurrent frame choices, and background Message
   Object.assign(process.env, {CS_LOCAL_MODE: '1', CS_LOCAL_HOME: fs.realpathSync(home),
     CS_LOCAL_DEFAULT_MODEL: ids[0], ANTHROPIC_BASE_URL: origin});
   delete process.env.CS_RELEASE_VALIDATION_HOME;
-  const modulePath = require.resolve('../resources/csescape-runtime/csescape/local-runtime.cjs');
+  const modulePath = require.resolve('../resources/workspace/local-runtime.cjs');
   let runtime = require(modulePath);
   const catalog = await runtime.models(settings, {}, Error);
   assert.deepEqual(catalog.models.anthropic.map(row => row.id), ids);

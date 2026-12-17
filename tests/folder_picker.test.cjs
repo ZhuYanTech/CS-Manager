@@ -4,7 +4,7 @@ const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
 
 test('native picker only returns a selection and serializes concurrent dialogs', async () => {
-  const file = require.resolve('../resources/csescape-runtime/csescape/release-bootstrap.cjs');
+  const file = require.resolve('../resources/workspace/release-bootstrap.cjs');
   const module = {exports: {}};
   let finish, command;
   const run = (bin, args, options) => {

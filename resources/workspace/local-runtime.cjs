@@ -37,14 +37,14 @@ function readState(settings) {
     return value;
   } catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
 }
-function defaultModel(settings) {
-  const state = readState(settings);
+function selectedModel(state) {
   // A saved workspace selection survives restarts of the same configuration.
   // A different Manager endpoint or initial model starts with its own selection.
   if ((state.configuredModel !== undefined && state.configuredModel !== DEFAULT_MODEL) ||
       (state.configuredOrigin !== undefined && state.configuredOrigin !== active())) return DEFAULT_MODEL;
   return state.model || DEFAULT_MODEL;
 }
+function defaultModel(settings) { return selectedModel(readState(settings)); }
 // Scope explicit chat choices to their own frame, including auxiliary calls
 // made during that frame. Background requests use the saved workspace model.
 const {AsyncLocalStorage} = require('node:async_hooks');
@@ -59,11 +59,10 @@ function client(factory, settings) {
     const messages = target.pathname === '/v1/messages' || target.pathname === '/v1/messages/count_tokens';
     let outgoing = input;
     let options = {...init, redirect: 'error'};
-    let model;
     if (settings && messages) {
       const request = new Request(input, options);
       const body = await request.json();
-      model = frameModel.getStore() || defaultModel(settings());
+      const model = frameModel.getStore() || defaultModel(settings());
       if (!model) throw Error('Select a model supplied by the local API');
       body.model = model;
       const headers = new Headers(request.headers);
@@ -71,23 +70,7 @@ function client(factory, settings) {
       outgoing = new Request(request, {body: JSON.stringify(body), headers});
       options = {redirect: 'error'};
     }
-    const response = await fetch(outgoing, options);
-    const smoke = process.env.CS_RELEASE_VALIDATION_HOME;
-    if (smoke && target.pathname === '/v1/messages' && response.ok) {
-      if (!settings) model = (typeof init?.body === 'string' ? JSON.parse(init.body) : await input.clone().json()).model;
-      const audit = path.join(smoke, 'accepted-models.jsonl');
-      let current = '';
-      try {
-        const stat = fs.lstatSync(audit);
-        if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.nlink !== 1 || stat.size > 65536) throw Error('Unsafe smoke metadata log');
-        current = fs.readFileSync(audit, 'utf8');
-      } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      if (current.split('\n').filter(Boolean).length >= 256) throw Error('Smoke metadata log limit reached');
-      const line = JSON.stringify(model) + '\n';
-      if (Buffer.byteLength(current) + Buffer.byteLength(line) > 65536) throw Error('Smoke metadata log limit reached');
-      fs.appendFileSync(audit, line, {mode: 0o600, flag: 'a'});
-    }
-    return response;
+    return fetch(outgoing, options);
   }, baseURL: active(), apiKey: null, authToken: null, maxRetries: 0,
     defaultHeaders: {'X-Api-Key': null, Authorization: null}});
 }
@@ -117,10 +100,12 @@ async function models(settings, input, OperationError) {
   checkedSettings(settings);
   if (input.provider && input.provider !== 'anthropic') throw Error('Unknown provider');
   const list = await checkedCatalog(OperationError);
-  return {models: {anthropic: list}, default_model_id: defaultModel(settings),
+  const state = readState(settings);
+  const model = selectedModel(state);
+  return {models: {anthropic: list}, default_model_id: model,
     models_source: 'local_api', model_list_source: 'local_api', selection_source: 'local_api',
-    model_selector: selector(list, defaultModel(settings), defaultEffort(settings)),
-    ...defaultEffort(settings) && {default_effort: defaultEffort(settings)}};
+    model_selector: selector(list, model, state.effort),
+    ...state.effort && {default_effort: state.effort}};
 }
 async function selection(settings, input, OperationError) {
   const invalid = message => new OperationError('bad_request', message);
@@ -145,8 +130,9 @@ async function selection(settings, input, OperationError) {
     fs.writeFileSync(temp, JSON.stringify(next) + '\n', {mode: 0o600, flag: 'wx'});
     fs.renameSync(temp, file);
   } finally { try { fs.unlinkSync(temp); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
-  return {default_model_id: defaultModel(settings), selection_source: 'local_api',
-    model_selector: selector(list, defaultModel(settings), next.effort),
+  const model = selectedModel(next);
+  return {default_model_id: model, selection_source: 'local_api',
+    model_selector: selector(list, model, next.effort),
     ...next.effort && {default_effort: next.effort}};
 }
 function status(server, request) {

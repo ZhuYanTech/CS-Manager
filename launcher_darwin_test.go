@@ -14,7 +14,7 @@ import (
 )
 
 func TestLaunchMenuRoutesBothModes(t *testing.T) {
-	w := window{state: updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: "/Applications/Claude Science.app"}}
+	w := window{state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
 	w.state.DesktopRunning = true
 	w.otherRunning = "/Applications/Another.app"
 	shown := 0
@@ -54,7 +54,7 @@ func TestUseSavedModelForCustomLaunch(t *testing.T) {
 	defer server.Close()
 	const path = "/Applications/Claude Science.app"
 	w := window{page: modelsPage, path: path, ready: true, post: func(f func()) { updates <- f },
-		state: updateState{Installed: pinnedEscapeSourceIdentity(), DetectedPath: path}}
+		state: updateState{Installed: pinnedSource(), DetectedPath: path}}
 	w.modelKey.Value = "old-endpoint-only"
 	w.library.items = []modelPrefs{{Base: server.URL + "/v1", Model: "chosen", Protocol: localmodel.Anthropic}}
 	s := ui.NewTester(w.view, 690, 448)
@@ -66,8 +66,8 @@ func TestUseSavedModelForCustomLaunch(t *testing.T) {
 		t.Fatal("no workspace catalog response")
 	}
 	s.Frame()
-	if w.page != homePage || w.workspaceMode != localWorkspaceMode || w.escape.Model != "chosen" || w.escape.Base != server.URL || w.modelKey.Value != "" || w.launchBlock() != "" {
-		t.Fatalf("model not selected: %v %q", w.escape, w.homeTask.notice)
+	if w.page != homePage || w.workspaceMode != localWorkspaceMode || w.draft.Model != "chosen" || w.draft.Base != server.URL || w.modelKey.Value != "" || w.launchBlock() != "" {
+		t.Fatalf("model not selected: %v %q", w.draft, w.homeTask.notice)
 	}
 	for _, label := range []string{"启动 APP", "启动网页端"} {
 		if b, ok := s.AccessByRole(ui.RoleButton, label); !ok || b.Offscreen || b.Disabled {
@@ -83,13 +83,13 @@ func TestUseSavedModelForCustomLaunch(t *testing.T) {
 
 func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 	running := true
-	p := escapePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
+	p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
 	for _, size := range [][2]int{{690, 448}, {690, 490}, {690, 540}, {780, 558}} {
 		for _, dark := range []bool{false, true} {
 			t.Run(fmt.Sprint(size, dark), func(t *testing.T) {
-				w := window{page: homePage, ready: true, escape: p, escapeSaved: p, npmLatest: "9.9.9",
-					state:       updateState{Installed: appIdentity{Version: "0.1.76", Official: true}, DetectedPath: "/Applications/Claude Science.app", LocalRunning: &running, Running: true, Latest: "0.1.77"},
-					escapeState: workspaceState{Configured: true, Running: true, Model: p.Model}}
+				w := window{page: homePage, ready: true, draft: p, saved: p, npmLatest: "9.9.9",
+					state:     updateState{Installed: appIdentity{Version: "0.1.76", Official: true}, DetectedPath: "/Applications/Claude Science.app", LocalRunning: &running, Running: true, Latest: "0.1.77"},
+					workspace: workspaceState{Configured: true, Running: true, Model: p.Model}}
 				w.modelKey.Mode = localmodel.Bearer
 				screen := ui.NewTester(w.view, size[0], size[1])
 				screen.SetDark(dark)
@@ -133,9 +133,64 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 	}
 }
 
+func TestLaunchProgressLifecycle(t *testing.T) {
+	for _, mode := range []int{officialWorkspaceMode, localWorkspaceMode} {
+		for _, web := range []bool{false, true} {
+			updates := make(chan func(), 2)
+			w := window{page: homePage, ready: true, workspaceMode: mode, post: func(f func()) { updates <- f },
+				state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
+			s := ui.NewTester(w.view, 690, 448)
+			s.SetDark(web)
+			w.launchJob(web, 2, "校验应用和工作区", func(report launchReport) (func(), error) {
+				report(2, "等待本机服务就绪")
+				return nil, fmt.Errorf("测试失败提示")
+			})
+			w.launch.started = s.Now()
+			s.Frame()
+			if !s.HasText("启动中") || !s.HasText("第 1/2 步") || !w.blocksClose() {
+				t.Fatal("first launch stage missing")
+			}
+			next := func() func() {
+				t.Helper()
+				select {
+				case f := <-updates:
+					return f
+				case <-time.After(time.Second):
+					t.Fatal("no progress callback")
+					return nil
+				}
+			}
+			stage := next()
+			stage()
+			s.Frame()
+			s.Advance(2100 * time.Millisecond)
+			title := "正在启动 APP"
+			if web {
+				title = "正在打开网页端"
+			}
+			for _, label := range []string{title, "等待本机服务就绪", "第 2/2 步", "已用 2 秒"} {
+				box, ok := s.Find(label)
+				if !ok || box.Y < 360 || box.Y+box.H > 448 || box.X < 0 || box.X+box.W > 690 {
+					t.Fatalf("missing or clipped %s: %v", label, box)
+				}
+			}
+			if bar, ok := s.AccessByRole(ui.RoleProgress, "等待本机服务就绪"); !ok || bar.Offscreen || bar.Bounds.W < 250 {
+				t.Fatalf("launch progress not visible: %+v", bar)
+			}
+			next()()
+			stage() // A late worker update must not resurrect a dismissed panel.
+			s.Frame()
+			s.Advance(2 * time.Second)
+			if w.launch != nil || w.homeTask.busy() || !s.HasText("测试失败提示") || s.FramePending() || !s.HasText("启动网页端") {
+				t.Fatal("launch did not settle after a failure")
+			}
+		}
+	}
+}
+
 func TestLauncherKeyScope(t *testing.T) {
-	p := escapePrefs{Base: "http://127.0.0.1:3425", Model: "selected"}
-	w := window{page: homePage, workspaceMode: localWorkspaceMode, escape: p, escapeSaved: p, escapeCatalogBase: p.Base, escapeModels: []string{p.Model}}
+	p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "selected"}
+	w := window{page: homePage, workspaceMode: localWorkspaceMode, draft: p, saved: p, catalogBase: p.Base, catalogModels: []string{p.Model}}
 	w.modelKey.Mode = localmodel.Bearer
 	screen := ui.NewTester(w.view, 690, 448)
 	const secret = "synthetic-private-value"
@@ -143,7 +198,7 @@ func TestLauncherKeyScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	screen.Type(secret)
-	if w.modelKey.Value != secret || w.workspaceMode != localWorkspaceMode || w.hasCatalog() || w.escape.Model != "" {
+	if w.modelKey.Value != secret || w.workspaceMode != localWorkspaceMode || w.hasCatalog() || w.draft.Model != "" {
 		t.Fatal("key did not invalidate the previous model")
 	}
 	masked := false
@@ -163,9 +218,9 @@ func TestLauncherKeyScope(t *testing.T) {
 	if screen.Clipboard() == secret {
 		t.Fatal("password was copied")
 	}
-	w.escapeCatalogBase = w.escape.Base
-	w.escapeModels = []string{"new-model"}
-	w.escape.Model = "new-model"
+	w.catalogBase = w.draft.Base
+	w.catalogModels = []string{"new-model"}
+	w.draft.Model = "new-model"
 	screen.Frame()
 	if b, ok := screen.AccessByRole(ui.RoleButton, "启动 APP"); !ok || !b.Disabled {
 		t.Fatal("key cannot be silently dropped on launch")
@@ -176,7 +231,7 @@ func TestLauncherKeyScope(t *testing.T) {
 	if err := screen.Click(localmodel.XAPIKey); err != nil {
 		t.Fatal(err)
 	}
-	if w.hasCatalog() || w.escape.Model != "" || w.modelKey.Value != secret || w.modelKey.Mode != localmodel.XAPIKey {
+	if w.hasCatalog() || w.draft.Model != "" || w.modelKey.Value != secret || w.modelKey.Mode != localmodel.XAPIKey {
 		t.Fatal("auth mode did not invalidate catalog")
 	}
 	if err := screen.Click("模型服务地址"); err != nil {
@@ -194,7 +249,7 @@ func TestLauncherKeyScope(t *testing.T) {
 	if w.modelKey.Value != "" {
 		t.Fatal("undo restored key after endpoint edit")
 	}
-	if err := screen.Click("取消更改"); err != nil || w.escape != p {
+	if err := screen.Click("取消更改"); err != nil || w.draft != p {
 		t.Fatalf("reset failed: %v", err)
 	}
 }
@@ -237,9 +292,9 @@ func TestModelLibraryHasSeparateKeyAndNoChat(t *testing.T) {
 
 func TestSearchLongCatalog(t *testing.T) {
 	const base = "http://localhost:3425"
-	w := window{page: homePage, workspaceMode: localWorkspaceMode, escape: escapePrefs{Base: base, Model: "model-00"}, escapeCatalogBase: base}
+	w := window{page: homePage, workspaceMode: localWorkspaceMode, draft: workspacePrefs{Base: base, Model: "model-00"}, catalogBase: base}
 	for i := range 100 {
-		w.escapeModels = append(w.escapeModels, fmt.Sprintf("model-%02d", i))
+		w.catalogModels = append(w.catalogModels, fmt.Sprintf("model-%02d", i))
 	}
 	screen := ui.NewTester(w.view, 690, 448)
 	if err := screen.Click("选择模型"); err != nil {
@@ -247,11 +302,11 @@ func TestSearchLongCatalog(t *testing.T) {
 	}
 	screen.Type("99")
 	screen.Key(0, ui.KeyEnter)
-	if w.escape.Model != "model-99" || w.customLaunchBlock() != "" {
-		t.Fatalf("search result was %q", w.escape.Model)
+	if w.draft.Model != "model-99" || w.customLaunchBlock() != "" {
+		t.Fatalf("search result was %q", w.draft.Model)
 	}
 	w.modelKey.Value = "private-fixture"
-	w.escapeState.Running = true
+	w.workspace.Running = true
 	if strings.Contains(w.customLaunchBlock(), "停止") {
 		t.Fatal("must not prompt users to stop a running instance for an unsupported launch")
 	}

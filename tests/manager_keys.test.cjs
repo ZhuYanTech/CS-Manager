@@ -20,7 +20,7 @@ test('only a validated Manager home selects native file-only encryption', {skip:
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   fs.mkdirSync(backups, {mode: 0o700});
   const loader = path.join(root, 'release-bootstrap.cjs');
-  fs.copyFileSync(path.join(__dirname, '../resources/csescape-runtime/csescape/release-bootstrap.cjs'), loader);
+  fs.copyFileSync(path.join(__dirname, '../resources/workspace/release-bootstrap.cjs'), loader);
   fs.writeFileSync(path.join(root, 'local-instance.json'), JSON.stringify({
     schema: 1, cliSHA256: 'a'.repeat(64), model: 'test', baseURL: 'http://127.0.0.1:3425', managerHome: home
   }));

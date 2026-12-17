@@ -82,10 +82,11 @@ func (w *window) openEntry(mode int, web bool) {
 func (w *window) refreshOnOpen() {
 	w.modelKey.Mode = localmodel.Bearer
 	launch := launchWorkspaceOnOpen(os.Args[1:])
-	w.job(&w.homeTask, reading, "正在检测本机版本和运行状态…", func() (func(), error) {
+	progress := &launchProgress{title: "正在检测环境", icon: packageIcon, total: 2, detail: "读取工作区状态"}
+	w.progressJob(reading, progress, func(report launchReport) (func(), error) {
 		ctx := context.Background()
-		prefs := loadEscapePrefs()
-		workspace, workspaceErr := inspectEscapePrefs(ctx, prefs)
+		prefs := loadWorkspacePrefs()
+		workspace, workspaceErr := inspectWorkspace(ctx, prefs)
 		preferred := ""
 		var extra []string
 		if prefs.Source != "" {
@@ -94,10 +95,11 @@ func (w *window) refreshOnOpen() {
 		if workspace.Running && !launch {
 			preferred = prefs.Source
 		}
+		report(2, "检查本机版本和运行状态")
 		scan, err := scanMac(ctx, preferred, extra)
 		return func() {
 			w.extraApps = extra
-			w.escape, w.escapeSaved, w.escapeState = prefs, prefs, workspace
+			w.draft, w.saved, w.workspace = prefs, prefs, workspace
 			if workspace.Running && !launch {
 				w.workspaceMode = localWorkspaceMode
 			}
@@ -121,9 +123,8 @@ func (w *window) doMacInstance(action string) {
 		return
 	}
 	p, id, builds := w.path, w.state.Installed, slices.Clone(w.builds)
-	progress := map[string]string{"app": "正在启动 APP…", "web": "正在打开网页端…", "stop": "正在停止本地实例…"}[action]
 	w.generation++
-	w.job(&w.homeTask, changing, progress, func() (func(), error) {
+	work := func(report launchReport) (func(), error) {
 		ctx := context.Background()
 		list, err := macProcessList()
 		if err != nil || otherActiveBuild(builds, p, list) != "" {
@@ -134,24 +135,45 @@ func (w *window) doMacInstance(action string) {
 		}
 		switch action {
 		case "app":
+			report(2, "等待桌面应用启动")
 			err = launchMacDesktop(ctx, p)
 		case "web":
-			err = openOfficialWeb(ctx, p)
+			report(2, "连接本机服务")
+			err = openOfficialWeb(ctx, p, func() { report(3, "打开系统默认浏览器") })
 		case "stop":
 			if _, desktop := processesAt(p, list); desktop {
 				return nil, errors.New("请先退出正在运行的 APP")
 			}
-			err = localInstanceAction(ctx, p, "stop")
-		}
-		s, checkErr := checkMacInstallation(ctx, p)
-		return func() {
-			if latest := w.state.Latest; latest != "" {
-				s.setLatestMacRelease(latest)
+			cli, e := bundledCLI(p)
+			if e != nil {
+				return nil, e
 			}
-			w.state = s
+			err = controlInstance(ctx, cli, "stop")
+		}
+		// The launch already confirmed the process or listener. Publish that
+		// result right away, then reconcile any external changes asynchronously.
+		return func() {
+			if err == nil {
+				if action == "app" {
+					w.state.DesktopRunning = true
+				} else {
+					running := action == "web"
+					w.state.LocalRunning = &running
+				}
+				w.state.Running = w.state.DesktopRunning || w.backendRunning()
+			}
 			w.probeLauncher()
-		}, cmp.Or(err, checkErr)
-	})
+		}, err
+	}
+	if action == "stop" {
+		w.job(&w.homeTask, changing, "正在停止本地实例…", func() (func(), error) { return work(nil) })
+		return
+	}
+	steps := 2
+	if action == "web" {
+		steps = 3
+	}
+	w.launchJob(action == "web", steps, "验证官方应用签名", work)
 }
 
 //go:embed resources/icon.png
@@ -207,8 +229,8 @@ func (w *window) confirmAction(c *ui.Context) {
 		action = w.stopLocalWorkspace
 	case "install":
 		title, detail, label = "更新 Claude Science？", "将备份当前应用并安装官方 "+w.state.Latest+"。", "确认更新"
-		if w.state.Installed == pinnedEscapeSourceIdentity() && w.state.Latest != escapePinnedVersion {
-			detail += " 自定义模型仍需 " + escapePinnedVersion + "，请保留该版本。"
+		if w.state.Installed == pinnedSource() && w.state.Latest != pinnedVersion {
+			detail += " 自定义模型仍需 " + pinnedVersion + "，请保留该版本。"
 		}
 		action = func() { w.changeMacInstall("install") }
 	case "restore":
@@ -249,6 +271,12 @@ func (w *window) home(c *ui.Context) {
 		})
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Shrink(0).Background(launchPaper(c)).Justify(ui.Center).Children(func() {
+			if w.launch != nil {
+				ui.Column(c.Key("launch-progress")).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(9).Children(func() {
+					w.launch.view(c)
+				})
+				return
+			}
 			ui.Row(c).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(10).Children(func() {
 				detail := blocked
 				if detail == "" {
@@ -270,7 +298,7 @@ func (w *window) home(c *ui.Context) {
 					}
 				}
 				if custom {
-					if w.escapeState.Unknown {
+					if w.workspace.Unknown {
 						ui.Button(c, "刷新状态").Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
 					}
 					w.launchButton(c, false, blocked != "")
@@ -297,6 +325,8 @@ func (w *window) launchHeader(c *ui.Context, sp launchSpacing) {
 	hint := "使用 Claude 账号与官方模型"
 	status, color := "未启动", t.TextMuted
 	switch {
+	case w.launch != nil && w.ready && !w.backendRunning() && !w.appOpen():
+		status, color = "启动中", t.Accent
 	case w.appOpen():
 		status, color = "运行中", t.Success
 	case w.backendRunning():
@@ -307,7 +337,7 @@ func (w *window) launchHeader(c *ui.Context, sp launchSpacing) {
 		status = "未安装"
 	case !w.state.Installed.Official:
 		status, color = "待验证", t.Warning
-	case w.workspaceMode == localWorkspaceMode && w.escapeState.Unknown:
+	case w.workspaceMode == localWorkspaceMode && w.workspace.Unknown:
 		status, color = "状态未知", t.Warning
 	case w.workspaceMode == officialWorkspaceMode && w.otherRunning != "":
 		status, color = "其他版本运行中", t.Warning
@@ -409,7 +439,7 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 			}
 			ui.Spacer(c)
 			iconButton(c.Key("check"), "检查版本", reloadIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.scanInstallations(w.path) })
-			ui.Button(c.Key("workspace-source"), "选择应用…").Disabled(w.homeTask.busy()).OnClick(w.pickEscapeSource)
+			ui.Button(c.Key("workspace-source"), "选择应用…").Disabled(w.homeTask.busy()).OnClick(w.pickOfficialApp)
 			if missing || installed && s.Available {
 				label := "升级安装"
 				if missing || !s.Installed.Official {

@@ -1,4 +1,4 @@
-// test_escape_web.py provides the transformed, relabeled release assets on stdin.
+// The Go integration test provides the transformed, relabeled release assets on stdin.
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {test} = require('node:test');

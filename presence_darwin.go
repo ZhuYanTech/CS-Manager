@@ -45,7 +45,7 @@ func (w *window) probeLauncher() {
 	}
 	w.probing = true
 	win, path, builds, epoch := w.win, w.path, w.builds, w.generation
-	s, local, prefs := w.state, w.escapeState, w.escapeSaved
+	s, local, prefs := w.state, w.workspace, w.saved
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
@@ -65,10 +65,10 @@ func (w *window) probeLauncher() {
 			if s.LocalRunning != nil && *s.LocalRunning {
 				s.Running = true
 			}
-			if l, e := escapeLayoutForUser(); e == nil {
+			if l, e := userWorkspace(); e == nil {
 				_, lockErr := os.Lstat(filepath.Join(l.home, ".claude-science", "operon.lock"))
 				if (lockErr == nil) != local.Running || local.Unknown {
-					if status, e := inspectEscapePrefs(ctx, prefs); e == nil {
+					if status, e := inspectWorkspace(ctx, prefs); e == nil {
 						local = status
 					}
 				}
@@ -80,7 +80,7 @@ func (w *window) probeLauncher() {
 				return
 			}
 			w.state.Running, w.state.DesktopRunning, w.state.LocalRunning = s.Running, s.DesktopRunning, s.LocalRunning
-			w.otherRunning, w.escapeState = other, local
+			w.otherRunning, w.workspace = other, local
 		})
 	}()
 }
@@ -94,7 +94,7 @@ func (w *window) appOpen() bool {
 
 func (w *window) backendRunning() bool {
 	if w.workspaceMode == localWorkspaceMode {
-		return w.escapeState.Running
+		return w.workspace.Running
 	}
 	return w.state.LocalRunning != nil && *w.state.LocalRunning && w.otherRunning == ""
 }

@@ -134,12 +134,12 @@ esac
 	}
 	const prefix = "http://127.0.0.1:4321/?nonce="
 	t.Setenv("CS_FIXTURE_NONCE", "first")
-	if err := openOfficialWeb(t.Context(), app); err == nil || strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "默认浏览器") {
+	if err := openOfficialWeb(t.Context(), app, nil); err == nil || strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "默认浏览器") {
 		t.Fatal("the browser error should not expose the single-use link")
 	}
 	for _, nonce := range []string{"second", "third"} {
 		t.Setenv("CS_FIXTURE_NONCE", nonce)
-		if err := openOfficialWeb(t.Context(), app); err != nil {
+		if err := openOfficialWeb(t.Context(), app, nil); err != nil {
 			t.Fatalf("repeated browser handoff failed: %v", err)
 		}
 	}
@@ -152,7 +152,7 @@ func TestOfficialWorkspaceLinkMatchesRunningDaemon(t *testing.T) {
 	cli := filepath.Join(t.TempDir(), "cs")
 	const fixture = `#!/bin/sh
 case "$1" in
-status) echo '{"running":true,"port":4321}' ;;
+status) test ! -f "$0.checked" || exit 1; touch "$0.checked"; echo '{"running":true,"port":4321}' ;;
 url) echo 'http://127.0.0.1:4321/desktop-test' ;;
 *) exit 3 ;;
 esac

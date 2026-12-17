@@ -44,8 +44,8 @@ func TestManagerKeyFilePreflight(t *testing.T) {
 
 func TestManagerKeyStorageUpgrade(t *testing.T) {
 	dir := t.TempDir()
-	p := escapePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
-	source := pinnedEscapeSourceIdentity()
+	p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
+	source := pinnedSource()
 	digest := strings.Repeat("a", 64)
 	for _, tc := range []struct {
 		rev             int
@@ -58,26 +58,26 @@ func TestManagerKeyStorageUpgrade(t *testing.T) {
 		{4, "Claude Science.app", digest, false, false},
 		{4, workspaceBundleName, digest, false, false},
 		{5, workspaceBundleName, "", true, false},
-		{escapeRuntimeRevision, workspaceBundleName, "", true, true},
-		{escapeRuntimeRevision + 1, workspaceBundleName, "", false, false},
+		{6, workspaceBundleName, "", true, false},
+		{runtimeRevision, workspaceBundleName, "", true, true},
+		{runtimeRevision + 1, workspaceBundleName, "", false, false},
 	} {
 		app := filepath.Join(dir, tc.name)
-		raw, err := json.Marshal(escapeBuildReceipt{Schema: 1, Runtime: tc.rev, Base: p.Base, Model: p.Model, Source: source, CLI: digest, ASAR: tc.asar, Candidate: appIdentity{Version: source.Version, CDHash: strings.Repeat("b", 40)}})
+		raw, err := json.Marshal(buildReceipt{Schema: 1, Runtime: tc.rev, Base: p.Base, Model: p.Model, Source: source, CLI: digest, ASAR: tc.asar, Candidate: appIdentity{Version: source.Version, CDHash: strings.Repeat("b", 40)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(escapeReceiptPath(app), raw, 0600); err != nil {
+		if err := os.WriteFile(receiptPath(app), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		receipt, err := readEscapeReceipt(app)
+		receipt, err := readBuildReceipt(app)
 		if (err == nil) != tc.valid || receipt.matchesWorkspace(p, source) != tc.reusable {
 			t.Errorf("rev %d, %s, asar=%t: valid=%t reusable=%t", tc.rev, tc.name, tc.asar != "", err == nil, receipt.matchesWorkspace(p, source))
 		}
 	}
 }
 
-// Exercise the actual Manager home after the builder has discarded its smoke
-// home. Never open a WebView, consume a link or contact a real model service.
+// Run the cold-restart and session checks only against this private test home.
 func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	if os.Getenv("CS_TEST_MANAGER_RESTART") != "1" {
 		t.Skip("requires installed signed 0.1.76 and native local service")
@@ -86,9 +86,9 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := escapeSupportDir
-	escapeSupportDir = func() (string, error) { return filepath.Join(root, "support"), nil }
-	defer func() { escapeSupportDir = prev }()
+	prev := workspaceSupportDir
+	workspaceSupportDir = func() (string, error) { return filepath.Join(root, "support"), nil }
+	defer func() { workspaceSupportDir = prev }()
 	defer func() {
 		if t.Failed() {
 			t.Log("isolated diagnostic directory:", root)
@@ -110,28 +110,50 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	defer provider.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	p := escapePrefs{Base: provider.URL, Model: "test-local-model"}
-	app, layout, err := ensureEscapeCandidate(ctx, p)
+	p := workspacePrefs{Base: provider.URL, Model: "test-local-model"}
+	app, layout, err := prepareWorkspace(ctx, installedPath(), p, func(detail string) { t.Log(detail) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The builder and the native settings checks each read the catalog.
-	if catalogs.Load() == 0 {
-		t.Fatal("no provider catalog request during preparation")
+	if n := catalogs.Load(); n != 1 {
+		t.Fatalf("preparation made %d catalog requests, want one", n)
 	}
 	data := filepath.Join(layout.home, ".claude-science")
 	key := filepath.Join(data, "encryption.key")
 	var first os.FileInfo
+	var previous daemonStatus
 	for i := 1; i <= 2; i++ {
 		t.Logf("cold launch %d started at %s", i, time.Now().Format(time.RFC3339))
-		link, state, err := launchEscapeWorkspace(ctx, app, layout, p.Model)
+		link, state, err := launchWorkspace(ctx, app, layout, p.Model)
 		if err != nil || !state.Running || link == "" {
-			_ = stopEscapeWorkspace(ctx)
+			_ = stopWorkspace(ctx)
 			t.Fatalf("cold launch %d: running=%t, err=%v", i, state.Running, err)
 		}
-		if err := stopEscapeWorkspace(ctx); err != nil {
+		status, err := inspectDaemon(ctx, app, layout.home)
+		if err != nil || !status.Running || status.PID == previous.PID || status.StartedAt == previous.StartedAt {
+			_ = stopWorkspace(ctx)
+			t.Fatalf("expected a fresh daemon on launch %d: %v", i, err)
+		}
+		if err := checkWorkspaceSession(ctx, app, status, p.Model, i == 2); err != nil {
+			_ = stopWorkspace(ctx)
 			t.Fatal(err)
 		}
+		previous = status
+		// A separate process must not acquire an exclusive maintenance lock
+		// between detached startup and an authenticated shutdown.
+		if lock, err := lockWorkspace(layout.home); err == nil {
+			lock.Close()
+			_ = stopWorkspace(ctx)
+			t.Fatal("daemon did not hold the maintenance lock")
+		}
+		if err := stopWorkspace(ctx); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := lockWorkspace(layout.home)
+		if err != nil {
+			t.Fatal("maintenance lock not released after shutdown", err)
+		}
+		lock.Close()
 		info, err := os.Lstat(key)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() == 0 {
 			t.Fatal("missing or unsafe key file")

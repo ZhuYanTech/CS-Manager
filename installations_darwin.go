@@ -19,10 +19,11 @@ type macBuild struct {
 }
 type macLauncher struct {
 	workspaces              map[string]*mygo.Window
-	escape, escapeSaved     escapePrefs
-	escapeState             workspaceState
-	escapeModels            []string
-	escapeCatalogBase       string
+	launch                  *launchProgress
+	draft, saved            workspacePrefs
+	workspace               workspaceState
+	catalogModels           []string
+	catalogBase             string
 	workspaceMode           int
 	modelKey                sessionKey
 	builds                  []macBuild
@@ -35,7 +36,7 @@ type macLauncher struct {
 	generation              uint64
 }
 
-type escapePrefs struct{ Base, Model, Source string }
+type workspacePrefs struct{ Base, Model, Source string }
 
 type workspaceState struct {
 	Configured, Running, Unknown bool
@@ -72,9 +73,9 @@ func buildIndex(builds []macBuild, path string) int {
 }
 func (w *window) selectedBuild() int { return buildIndex(w.builds, w.path) }
 func (w *window) selectSource() {
-	w.escape.Source = w.path
+	w.draft.Source = w.path
 	if w.path == w.defaultApp {
-		w.escape.Source = ""
+		w.draft.Source = ""
 	}
 }
 func (w *window) buildLabels() []string {
@@ -130,7 +131,11 @@ func scanMac(ctx context.Context, preferred string, extra []string) (macScan, er
 			result.other = otherActiveBuild(result.builds, result.path, list)
 		}
 	}
-	result.state, err = checkMacInstallation(ctx, result.path)
+	if i := buildIndex(result.builds, result.path); i >= 0 {
+		result.state, err = inspectMacInstallation(ctx, result.path, result.builds[i].id)
+	} else {
+		result.state, err = checkMacInstallation(ctx, result.path)
+	}
 	return result, err
 }
 func (w *window) applyScan(scan macScan) {
@@ -247,8 +252,8 @@ func (w *window) buildBlock() string {
 		return "请选择通过官方签名校验的应用"
 	}
 	if w.workspaceMode == localWorkspaceMode {
-		if w.state.Installed != pinnedEscapeSourceIdentity() {
-			return fmt.Sprintf("自定义模型需要官方 %s，请切换版本", escapePinnedVersion)
+		if w.state.Installed != pinnedSource() {
+			return fmt.Sprintf("自定义模型需要官方 %s，请切换版本", pinnedVersion)
 		}
 	} else if w.otherRunning != "" {
 		return "其他版本正在运行，请切换到该版本或先退出"

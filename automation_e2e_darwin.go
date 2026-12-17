@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/plugins/automation"
@@ -25,8 +28,15 @@ func (offlineAcceptanceTransport) RoundTrip(*http.Request) (*http.Response, erro
 
 func init() {
 	root := os.Getenv("CS_MANAGER_E2E_ROOT")
+	op := os.Getenv("CS_MANAGER_E2E_CONTROL")
+	socket := filepath.Join(root, "manager.sock")
+	if op != "" {
+		// The automation plugin listens during its own init. A control process
+		// must never compete with the window for its socket.
+		socket = ""
+	}
 	if root == "" || !strings.HasPrefix(root, "/private/tmp/csm-e2e-") || filepath.Dir(root) != "/private/tmp" || filepath.Clean(root) != root ||
-		os.Getenv("HOME") != filepath.Join(root, "home") || os.Getenv("MYGO_AUTOMATION") != filepath.Join(root, "manager.sock") {
+		os.Getenv("HOME") != filepath.Join(root, "home") || os.Getenv("MYGO_AUTOMATION") != socket {
 		panic("e2e build requires a private test root, HOME, and automation socket")
 	}
 	info, err := os.Lstat(root)
@@ -37,11 +47,19 @@ func init() {
 	if !filepath.IsAbs(source) || filepath.Clean(source) != source {
 		panic("e2e build requires an absolute official source path")
 	}
-	escapeSupportDir = func() (string, error) { return filepath.Join(root, "support"), nil }
-	escapeInstalledPath = func() string { return source } // The builder still verifies the pinned source.
+	workspaceSupportDir = func() (string, error) { return filepath.Join(root, "support"), nil }
+	if op != "" {
+		result, err := acceptanceControl(op, source)
+		if err != nil || json.NewEncoder(os.Stdout).Encode(result) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") != "1" {
 		listMacApps = func() ([]mygo.InstalledApp, error) { return nil, nil }
 		managerInitialPath = func() string { return filepath.Join(root, "uninstalled", "Claude Science.app") }
+	} else {
+		managerInitialPath = func() string { return source }
 	}
 	if os.Getenv("CS_MANAGER_E2E_ENTRIES") == "1" {
 		// Intercept only the OS handoff. The native daemon issues real links,
@@ -74,4 +92,37 @@ func init() {
 			win.SetSize(690, 480)
 		})
 	}
+}
+
+// Only available in the isolated automation build. Use the same signature,
+// activity and generation checks for cleanup as the actual launcher.
+func acceptanceControl(op, source string) (any, error) {
+	ack := map[string]bool{"ok": true}
+	if op == "source" {
+		_, err := verifyWorkspaceSource(source)
+		return ack, err
+	}
+	if op != "status" && op != "stop" {
+		return nil, errors.New("invalid operation")
+	}
+	layout, err := userWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := installedWorkspace(layout); errors.Is(err, os.ErrNotExist) {
+		if op == "stop" {
+			return ack, nil
+		}
+		return daemonStatus{}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if op == "stop" {
+		return ack, stopWorkspace(ctx)
+	}
+	app, _, err := verifiedWorkspace(layout)
+	if err != nil {
+		return nil, err
+	}
+	return inspectDaemon(ctx, app, layout.home)
 }

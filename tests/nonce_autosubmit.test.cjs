@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const runtime = require('../resources/csescape-runtime/csescape/local-runtime.cjs');
+const runtime = require('../resources/workspace/local-runtime.cjs');
 
 function exercise({url = 'http://127.0.0.1:8765/?nonce=synthetic-once', action = 'http://127.0.0.1:8765/api/auth/nonce',
   hidden = 'synthetic-once', forms = 1, method = 'post', dest = 1} = {}) {

@@ -54,52 +54,55 @@ func instanceEndpoint(ctx context.Context, cli string) (bool, int, error) {
 	return false, 0, errors.New("无法确认本地 CS 实例状态，请检查官方 CLI 的 status 输出")
 }
 
-func waitForInstance(ctx context.Context, cli string, running bool) error {
+func waitForInstance(ctx context.Context, cli string, running bool) (int, error) {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if state, err := instanceRunning(ctx, cli); err == nil && state == running {
-			return nil
+		if state, port, err := instanceEndpoint(ctx, cli); err == nil && state == running {
+			return port, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("等待本地实例状态变化超时，请检查 claude-science logs：%w", ctx.Err())
+			return 0, fmt.Errorf("等待本地实例状态变化超时，请检查 claude-science logs：%w", ctx.Err())
 		case <-ticker.C:
 		}
 	}
 }
 
+// Return the port from the same status response that confirmed readiness.
+func ensureInstance(ctx context.Context, cli string) (int, error) {
+	running, port, err := instanceEndpoint(ctx, cli)
+	if err != nil || running {
+		return port, err
+	}
+	err = instanceCommand(ctx, cli, "serve", "--detached", "--no-browser", "--host", "127.0.0.1", "--port", "0", "--sandbox-port", "0").Run()
+	if err == nil {
+		return waitForInstance(ctx, cli, true)
+	}
+	// A competing invocation may hold the lock before status is ready.
+	grace, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if port, check := waitForInstance(grace, cli, true); check == nil {
+		return port, nil
+	}
+	return 0, fmt.Errorf("启动本地实例失败，请检查 claude-science logs：%w", err)
+}
+
 func controlInstance(ctx context.Context, cli, action string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	running, err := instanceRunning(ctx, cli)
-	if err != nil {
-		return err
-	}
 	if action == "stop" {
-		if !running {
-			return nil
+		if running, err := instanceRunning(ctx, cli); err != nil || !running {
+			return err
 		}
 		if err := instanceCommand(ctx, cli, "stop").Run(); err != nil {
 			return fmt.Errorf("停止本地实例失败：%w", err)
 		}
-		return waitForInstance(ctx, cli, false)
+		_, err := waitForInstance(ctx, cli, false)
+		return err
 	}
-	if !running {
-		// The official daemon owns the data-dir lock. An overlapping launch
-		// may have acquired it after our status check.
-		err := instanceCommand(ctx, cli, "serve", "--detached", "--no-browser", "--host", "127.0.0.1", "--port", "0", "--sandbox-port", "0").Run()
-		if err != nil {
-			// A competing invocation may hold the lock before status is ready.
-			// Give that start a grace period without hiding a real serve error.
-			grace, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if waitForInstance(grace, cli, true) != nil {
-				return fmt.Errorf("启动本地实例失败，请检查 claude-science logs：%w", err)
-			}
-		} else if err := waitForInstance(ctx, cli, true); err != nil {
-			return err
-		}
+	if _, err := ensureInstance(ctx, cli); err != nil {
+		return err
 	}
 	if action == "launch-local" {
 		// The CLI delivers its single-use login link directly to the browser.
