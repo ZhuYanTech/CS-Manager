@@ -157,8 +157,15 @@ func TestLauncherStopActions(t *testing.T) {
 				t.Fatal("hover should change the stop button background")
 			}
 			clickControl(t, s, ui.RoleButton, stop)
-			if !s.HasText(stop+"？") || !s.HasText("中断正在运行的任务") {
-				t.Fatal("stop confirmation must identify the service and warn about interrupted tasks")
+			if !s.HasText(stop + "？") {
+				t.Fatal("stop confirmation must identify the service")
+			}
+			if mode == localWorkspaceMode {
+				if !s.HasText("仅空闲后台可以停止") || !s.HasText("有任务运行时会拒绝操作") {
+					t.Fatal("custom stop must explain idle-only shutdown")
+				}
+			} else if !s.HasText("中断正在运行的任务") {
+				t.Fatal("official stop must warn about interrupted tasks")
 			}
 			clickControl(t, s, ui.RoleButton, "取消")
 			if w.confirm != "" || !w.backendRunning() || w.homeTask.busy() {

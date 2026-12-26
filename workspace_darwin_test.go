@@ -168,17 +168,18 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var revealed []string
-	failures := 0
+	failures, unsupported := 0, 0
 	d := workspaceDownloads{origin: "http://localhost:4321", downloads: dir, staging: staging,
 		pending: make(map[string]string), reserved: make(map[string]bool),
-		reveal: func(path string) { revealed = append(revealed, path) }, failed: func() { failures++ }}
+		reveal: func(path string) { revealed = append(revealed, path) }, failed: func() { failures++ },
+		unsupported: func() { unsupported++ }}
 	url := d.origin + "/artifact?nonce=private"
 	start := func(raw, path string, allow bool) string {
 		t.Helper()
 		e := mygo.DownloadEvent{URL: raw, Path: path, SuggestedName: "result.txt"}
-		before := failures
+		before := failures + unsupported
 		d.start(&e)
-		if e.DefaultPrevented() == allow || (failures == before) != allow {
+		if e.DefaultPrevented() == allow || (failures+unsupported == before) != allow {
 			t.Fatalf("unexpected decision or feedback: allowed=%t, expected=%t", !e.DefaultPrevented(), allow)
 		}
 		return e.Path
@@ -203,8 +204,8 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	d.done(&mygo.Download{URL: url, Path: stage2, Err: errors.New(url)})
 	d.done(&mygo.Download{URL: url, Path: stage1})
-	if failures != 9 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
-		t.Fatalf("unexpected result: failures=%d revealed=%v pending=%v", failures, revealed, d.pending)
+	if failures != 2 || unsupported != 7 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
+		t.Fatalf("unexpected result: failures=%d unsupported=%d revealed=%v pending=%v", failures, unsupported, revealed, d.pending)
 	}
 	if got, err := os.ReadFile(first); err != nil || string(got) != "existing" {
 		t.Fatal("existing file was replaced")

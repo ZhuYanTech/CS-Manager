@@ -135,7 +135,7 @@ type workspaceDownloads struct {
 	pending                    map[string]string
 	reserved                   map[string]bool
 	reveal                     func(string)
-	failed                     func()
+	failed, unsupported        func()
 }
 
 func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
@@ -145,7 +145,7 @@ func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
 	blob := len(e.URL) > len("blob:") && strings.EqualFold(e.URL[:len("blob:")], "blob:")
 	if !blob || d.origin == "" || workspaceDownloadOrigin(e.URL) != d.origin || !pathInside(d.downloads, e.Path) {
 		e.PreventDefault()
-		d.failed()
+		d.unsupported()
 		return
 	}
 	if d.staging == "" {
@@ -347,6 +347,12 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 	downloads := workspaceDownloads{
 		origin: origin, downloads: downloadRoot,
 		pending: make(map[string]string), reserved: make(map[string]bool), reveal: revealWorkspaceDownload,
+		unsupported: func() {
+			if w.win != nil && !w.win.IsDestroyed() {
+				w.homeTask.notice = "原生窗口只保存本工作区生成的产物；普通链接请在网页端打开。"
+				w.win.Invalidate()
+			}
+		},
 		failed: func() {
 			if w.win != nil && !w.win.IsDestroyed() {
 				w.homeTask.notice = "工作区文件下载失败，请重试。"

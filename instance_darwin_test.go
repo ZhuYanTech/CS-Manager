@@ -104,6 +104,14 @@ func TestMacHomeInstanceControls(t *testing.T) {
 	if err := screen.Click("取消"); err != nil || w.confirm != "" {
 		t.Fatalf("cancel: %v, %q", err, w.confirm)
 	}
+	w.feedErr = nil
+	w.ready = true
+	w.state.Installed.Version = "0.1.77"
+	w.state.Latest = "0.1.76"
+	screen.Frame()
+	if !screen.HasText("本机版本较新") {
+		t.Fatal("an installation ahead of the feed must not be labeled as the latest feed release")
+	}
 }
 
 func TestBrowserRetryUsesFreshLinkAndRedactsErrors(t *testing.T) {

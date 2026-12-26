@@ -227,7 +227,7 @@ func (w *window) confirmAction(c *ui.Context) {
 		title, detail, label = "停止本地实例？", "停止本地实例会中断正在运行的任务，网页端也会断开连接。", "确认停止"
 		action = func() { w.doMacInstance("stop") }
 	case "stop-workspace":
-		title, detail, label = "停止后台？", "停止后台会中断正在运行的任务，并断开 APP 和网页端。已保存的项目和对话会保留。", "确认停止"
+		title, detail, label = "停止后台？", "仅空闲后台可以停止；有任务运行时会拒绝操作。停止成功后 APP 和网页端都会断开，已保存的项目和对话会保留。", "确认停止"
 		action = w.stopLocalWorkspace
 	case "install":
 		title, detail, label = "更新 Claude Science？", "将备份当前应用并安装官方 "+w.state.Latest+"。", "确认更新"
@@ -418,6 +418,11 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 	}
 	details := info
 	badge, color := "", t.TextMuted
+	ahead := false
+	if installed && s.Latest != "" {
+		order, err := compareVersions(s.Installed.Version, s.Latest)
+		ahead = err == nil && order > 0
+	}
 	switch {
 	case w.feedPending:
 		badge = "正在检查更新…"
@@ -441,6 +446,8 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 		if !s.Installed.Official {
 			badge = "需官方版本"
 		}
+	case ahead:
+		badge, color = "本机版本较新", t.Accent
 	case s.Latest != "" && installed:
 		badge, color = "已是最新", t.Success
 	case missing && s.Latest != "":
@@ -502,9 +509,9 @@ func (w *window) restoreButton(c *ui.Context) {
 }
 
 func (w *window) stopButton(c *ui.Context, custom bool) {
-	label, confirm := "停止本地实例", "stop-local"
+	label, confirm, tooltip := "停止本地实例", "stop-local", "停止会中断正在运行的任务"
 	if custom {
-		label, confirm = "停止后台", "stop-workspace"
+		label, confirm, tooltip = "停止后台", "stop-workspace", "仅可停止空闲后台；成功后会断开 APP 和网页端"
 	}
 	btn := footerButton(c.Key(confirm), label, stopIcon, false).Disabled(w.homeTask.busy())
 	t := c.Theme()
@@ -518,7 +525,7 @@ func (w *window) stopButton(c *ui.Context, custom bool) {
 		}
 	}
 	btn.Background(background).BorderColor(background).TextColor(ui.Hex("#FFFFFF")).
-		Tooltip("停止会中断正在运行的任务").OnClick(func() { w.confirm = confirm })
+		Tooltip(tooltip).OnClick(func() { w.confirm = confirm })
 }
 
 func (w *window) launchButton(c *ui.Context, web, blocked bool) {
@@ -545,7 +552,7 @@ func (w *window) launchButton(c *ui.Context, web, blocked bool) {
 	case resume:
 		btn.Tooltip("将已打开的工作区窗口带到前台")
 	case web && w.workspaceMode == localWorkspaceMode && w.canVisitWorkspace():
-		btn.Tooltip("在浏览器中打开当前后台，使用已生效的模型配置")
+		btn.Tooltip("在浏览器中重新打开当前隔离工作区；未保存的首页更改保持不变")
 	case web:
 		btn.Tooltip("使用系统默认浏览器打开工作区")
 	}
