@@ -172,6 +172,9 @@ func (m *manager) pressLabel(label string) {
 }
 
 func (m *manager) capture(id int, name string) {
+	if m.evidence == "" {
+		return
+	}
 	var shot struct {
 		PNG           []byte
 		Width, Height int
@@ -181,7 +184,7 @@ func (m *manager) capture(id int, name string) {
 	if err != nil || config.Width != shot.Width || config.Height != shot.Height {
 		m.t.Fatal("invalid window capture")
 	}
-	m.check(os.WriteFile(filepath.Join(m.root, name+".png"), shot.PNG, 0600))
+	m.check(os.WriteFile(filepath.Join(m.evidence, name+".png"), shot.PNG, 0600))
 }
 
 func (m *manager) eval(script string, out any) error {

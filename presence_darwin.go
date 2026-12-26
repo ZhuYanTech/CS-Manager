@@ -67,10 +67,10 @@ func (w *window) probeLauncher() {
 			}
 			if l, e := userWorkspace(); e == nil {
 				_, lockErr := os.Lstat(filepath.Join(l.home, ".claude-science", "operon.lock"))
-				if (lockErr == nil) != local.Running || local.Unknown {
-					if status, e := inspectWorkspace(ctx, prefs); e == nil {
-						local = status
-					}
+				// A crash can leave the file behind even though the CLI is gone.
+				seen, _ := processesAt(filepath.Join(l.builds, "current"), list)
+				if (lockErr == nil) != local.Running || local.Unknown || local.Running && !seen {
+					local, _ = inspectWorkspace(ctx, prefs)
 				}
 			}
 		}

@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -86,14 +88,22 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prev := workspaceSupportDir
+	prev, previousChildren := workspaceSupportDir, workspaceChildren
+	workspaceChildren = &workspaceProcesses{}
 	workspaceSupportDir = func() (string, error) { return filepath.Join(root, "support"), nil }
-	defer func() { workspaceSupportDir = prev }()
+	defer func() { workspaceSupportDir, workspaceChildren = prev, previousChildren }()
+	layout, err := userWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupt, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	defer func() {
-		if t.Failed() {
-			t.Log("isolated diagnostic directory:", root)
-		} else {
-			os.RemoveAll(root)
+		if err := workspaceChildren.finishTest(layout); err != nil {
+			t.Error(err)
+		}
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
 		}
 	}()
 	var catalogs atomic.Int32
@@ -108,10 +118,10 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 		io.WriteString(w, `{"data":[{"id":"test-local-model","display_name":"Synthetic model"}],"has_more":false}`)
 	}))
 	defer provider.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(interrupt, 4*time.Minute)
 	defer cancel()
 	p := workspacePrefs{Base: provider.URL, Model: "test-local-model"}
-	app, layout, err := prepareWorkspace(ctx, installedPath(), p, func(detail string) { t.Log(detail) })
+	app, _, err := prepareWorkspace(ctx, installedPath(), p, func(detail string) { t.Log(detail) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,16 +136,13 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 		t.Logf("cold launch %d started at %s", i, time.Now().Format(time.RFC3339))
 		link, state, err := launchWorkspace(ctx, app, layout, p.Model)
 		if err != nil || !state.Running || link == "" {
-			_ = stopWorkspace(ctx)
 			t.Fatalf("cold launch %d: running=%t, err=%v", i, state.Running, err)
 		}
 		status, err := inspectDaemon(ctx, app, layout.home)
 		if err != nil || !status.Running || status.PID == previous.PID || status.StartedAt == previous.StartedAt {
-			_ = stopWorkspace(ctx)
 			t.Fatalf("expected a fresh daemon on launch %d: %v", i, err)
 		}
 		if err := checkWorkspaceSession(ctx, app, status, p.Model, i == 2); err != nil {
-			_ = stopWorkspace(ctx)
 			t.Fatal(err)
 		}
 		previous = status
@@ -143,7 +150,6 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 		// between detached startup and an authenticated shutdown.
 		if lock, err := lockWorkspace(layout.home); err == nil {
 			lock.Close()
-			_ = stopWorkspace(ctx)
 			t.Fatal("daemon did not hold the maintenance lock")
 		}
 		if err := stopWorkspace(ctx); err != nil {

@@ -55,6 +55,27 @@ func init() {
 		}
 		os.Exit(0)
 	}
+	// The runner owns the only writer. EOF also covers a crashed runner or
+	// go test timeout. Control commands never inherit this descriptor.
+	owner := os.NewFile(3, "test-owner")
+	if info, err := owner.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		panic("e2e build requires its test runner")
+	}
+	syscall.CloseOnExec(3)
+	layout, err := userWorkspace()
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		var b [1]byte
+		_, _ = owner.Read(b[:])
+		owner.Close()
+		if err := workspaceChildren.finishTest(layout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}()
 	if os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") != "1" {
 		listMacApps = func() ([]mygo.InstalledApp, error) { return nil, nil }
 		managerInitialPath = func() string { return filepath.Join(root, "uninstalled", "Claude Science.app") }
@@ -117,12 +138,27 @@ func acceptanceControl(op, source string) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if op == "stop" {
-		return ack, stopWorkspace(ctx)
-	}
 	app, _, err := verifiedWorkspace(layout)
 	if err != nil {
 		return nil, err
 	}
-	return inspectDaemon(ctx, app, layout.home)
+	if op == "status" {
+		return inspectDaemon(ctx, app, layout.home)
+	}
+	// Fallback if Manager itself crashed. It can no longer spawn a child,
+	// but an already exec'd CLI may still be initializing its lock.
+	for {
+		status, err := inspectDaemon(ctx, app, layout.home)
+		if err == nil && status.Running {
+			return ack, shutdownWorkspace(ctx, app, layout.home, status)
+		}
+		if active, check := appRunning(app); check != nil || !active {
+			return ack, errors.Join(err, check)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

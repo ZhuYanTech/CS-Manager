@@ -20,6 +20,7 @@ type manager struct {
 	t                *testing.T
 	ctx              context.Context
 	repo, root, data string
+	evidence         string
 	provider         *provider
 	app              *exec.Cmd
 	done             chan struct{}
@@ -116,27 +117,43 @@ func (m *manager) stopped() bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-func (m *manager) cleanup() {
-	// Reap the child even if the daemon has active work or fails verification.
-	defer func() {
-		select {
-		case <-m.done:
-			m.t.Error("Manager exited before cleanup")
-			return
-		default:
-		}
-		_ = m.app.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-m.done:
-		case <-time.After(15 * time.Second):
-			_ = m.app.Process.Kill()
-			<-m.done
-			m.t.Error("Manager did not terminate promptly")
-		}
-	}()
-	if !m.stopped() {
+func (m *manager) cleanup(owner *os.File) {
+	// Closing the pipe prevents new starts and drains even a pre-lock child.
+	// The runner's test context is already cancelled at this point.
+	_ = owner.Close()
+	select {
+	case <-m.done:
+	case <-time.After(20 * time.Second):
+		_ = m.app.Process.Kill()
+		<-m.done
+	}
+	if !m.app.ProcessState.Success() || !m.stopped() {
+		m.t.Error("isolated Manager exited without completing teardown")
 		m.control("stop")
-		m.require(m.stopped(), "isolated daemon lock remains after cleanup")
+	}
+}
+
+func (m *manager) removeRoot(original os.FileInfo) {
+	info, err := os.Lstat(m.root)
+	if err != nil || !info.IsDir() || !os.SameFile(original, info) {
+		m.t.Error("isolated test directory changed, refusing removal")
+		return
+	}
+	if m.app != nil && m.app.Process != nil {
+		// The Manager may have exited unexpectedly. Check the actual process
+		// table as well as the lock before removing its executable and data.
+		out, err := exec.Command("/bin/ps", "-axww", "-o", "comm=").Output()
+		if err != nil || strings.Contains(string(out), m.root+"/") || !m.stopped() {
+			m.t.Errorf("cannot confirm test workspace stopped, retained %s", m.root)
+			return
+		}
+		const register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+		if err := exec.Command(register, "-u", filepath.Join(m.root, "CS Manager E2E.app")).Run(); err != nil {
+			m.t.Errorf("unregistering test app: %v", err)
+		}
+	}
+	if err := os.RemoveAll(m.root); err != nil {
+		m.t.Error(err)
 	}
 }
 
@@ -176,12 +193,22 @@ func (m *manager) launch(mode string, inspect bool) {
 	m.check(err)
 	defer log.Close()
 	m.app.Stdout, m.app.Stderr = log, log
-	m.check(m.app.Start())
+	reader, owner, err := os.Pipe()
+	m.check(err)
+	defer reader.Close()
+	m.app.ExtraFiles = []*os.File{reader}
+	// Terminal interrupts go to the runner. It closes the owner pipe after
+	// cancelling automation, without also killing Manager in mid-cleanup.
+	m.app.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := m.app.Start(); err != nil {
+		owner.Close()
+		m.t.Fatal(err)
+	}
 	go func() {
 		_ = m.app.Wait()
 		close(m.done)
 	}()
-	m.t.Cleanup(m.cleanup)
+	m.t.Cleanup(func() { m.cleanup(owner) })
 	m.wait("automation socket", 25*time.Second, func() bool {
 		conn, err := net.DialTimeout("unix", socket, time.Second)
 		if err != nil {
@@ -215,8 +242,16 @@ func TestManagerE2E(t *testing.T) {
 	m.check(err)
 	m.root, err = os.MkdirTemp("/private/tmp", "csm-e2e-")
 	m.check(err)
+	original, err := os.Lstat(m.root)
+	m.check(err)
+	t.Cleanup(func() { m.removeRoot(original) })
 	m.data = filepath.Join(m.root, "support/escape-workspace/home/.claude-science")
-	fmt.Println("Private E2E evidence:", m.root)
+	t.Log("Isolated test directory:", m.root)
+	if os.Getenv("CS_MANAGER_E2E_KEEP_EVIDENCE") == "1" {
+		m.evidence, err = os.MkdirTemp("/private/tmp", "csm-evidence-")
+		m.check(err)
+		fmt.Println("Private E2E evidence:", m.evidence)
+	}
 	m.launch(mode, inspect)
 	report := m.launcher(inspect, mode == "compact")
 	switch mode {
@@ -229,6 +264,8 @@ func TestManagerE2E(t *testing.T) {
 	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	m.check(err)
-	m.check(os.WriteFile(filepath.Join(m.root, "validation.json"), append(data, '\n'), 0600))
+	if m.evidence != "" {
+		m.check(os.WriteFile(filepath.Join(m.evidence, "validation.json"), append(data, '\n'), 0600))
+	}
 	t.Logf("%s", data)
 }

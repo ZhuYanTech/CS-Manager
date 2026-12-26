@@ -62,6 +62,8 @@ type daemonLock struct {
 	Sock         string `json:"sock"`
 }
 
+var errInvalidDaemonLock = errors.New("守护进程凭据无效")
+
 func workspaceLock(root string) (daemonLock, error) {
 	var lock daemonLock
 	// The CLI can create this status file with mode 0644 inside its private root.
@@ -71,7 +73,7 @@ func workspaceLock(root string) (daemonLock, error) {
 	}
 	if json.Unmarshal(lockBytes, &lock) != nil || lock.PID < 2 || lock.PID > 1<<31-1 || lock.Port < 1 || lock.Port > 65535 ||
 		lock.StartedAt == "" || !lock.RequireToken || lock.Sock != filepath.Join(root, "daemon.sock") {
-		return lock, errors.New("守护进程凭据无效")
+		return lock, errInvalidDaemonLock
 	}
 	return lock, nil
 }
@@ -109,12 +111,8 @@ func inspectDaemon(ctx context.Context, app, home string) (daemonStatus, error) 
 		return live, err
 	}
 	lock, err := workspaceLock(root)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && errors.Is(syscall.Kill(lock.PID, 0), syscall.ESRCH)) {
-		lease, err := lockWorkspace(home)
-		if err != nil {
-			return live, err
-		}
-		return live, lease.Close()
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errInvalidDaemonLock) {
+		return live, confirmWorkspaceStopped(ctx, cli, home)
 	}
 	if err != nil {
 		return live, err
@@ -122,7 +120,8 @@ func inspectDaemon(ctx context.Context, app, home string) (daemonStatus, error) 
 	check := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(lock.PID), "-Ffn", "-d", "txt", "--", cli)
 	out, err := check.Output()
 	if err != nil || !strings.Contains(string(out), "ftxt\n") || !strings.Contains(string(out), "n"+cli+"\n") {
-		return live, errors.New("守护进程可执行文件身份不匹配")
+		// An old PID may now belong to a completely unrelated process.
+		return live, confirmWorkspaceStopped(ctx, cli, home)
 	}
 	port := strconv.Itoa(lock.Port)
 	check = exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-Fpn", "-iTCP:"+port, "-sTCP:LISTEN")
@@ -277,14 +276,10 @@ func startWorkspace(ctx context.Context, app, home string) (daemonStatus, error)
 	if err := ctx.Err(); err != nil {
 		return status, err
 	}
-	if err := cmd.Start(); err != nil {
+	exited, err := workspaceChildren.start(cmd)
+	if err != nil {
 		return status, fmt.Errorf("无法启动工作区后台：%w", err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
 	status, err = waitForWorkspace(ctx, app, home, exited)
 	if err != nil && ctx.Err() != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)

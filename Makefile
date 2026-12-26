@@ -1,16 +1,20 @@
 .PHONY: build package test
 APP := dist/CS Manager.app
 build:
-	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$(APP)/Contents/MacOS/CS Manager" .
-	cp resources/manager-Info.plist "$(APP)/Contents/Info.plist"
-	/usr/bin/plutil -replace CFBundleShortVersionString -string "$$(cat VERSION)" "$(APP)/Contents/Info.plist"
-	cp resources/icon.png "$(APP)/Contents/Resources/"
-	@if [ "$$(ls -A "$(APP)/Contents/Resources")" != icon.png ]; then \
-		echo 'Unexpected files in app Resources. Move the old app aside before rebuilding.' >&2; exit 1; \
-	fi
-	/usr/bin/codesign --force --sign - "$(APP)"
-	/usr/bin/codesign --verify --deep --strict "$(APP)"
+	@set -eu; \
+	dest="$(APP)"; parent=$$(dirname "$$dest"); mkdir -p "$$parent"; \
+	stage=$$(mktemp -d "$$parent/.cs-manager-build.XXXXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	app="$$stage/CS Manager.app"; \
+	mkdir -p "$$app/Contents/MacOS" "$$app/Contents/Resources"; \
+	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$$app/Contents/MacOS/CS Manager" .; \
+	cp resources/manager-Info.plist "$$app/Contents/Info.plist"; \
+	version=$$(cat VERSION); \
+	/usr/bin/plutil -replace CFBundleShortVersionString -string "$$version" "$$app/Contents/Info.plist"; \
+	cp resources/icon.png "$$app/Contents/Resources/"; \
+	/usr/bin/codesign --force --sign - "$$app"; \
+	/usr/bin/codesign --verify --deep --strict "$$app"; \
+	go run ./internal/macpublish "$$app" "$$dest"
 package: build
 	mkdir -p npm/assets
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o npm/assets/cs-manager-linux-x64 .
