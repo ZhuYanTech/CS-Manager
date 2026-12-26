@@ -95,6 +95,19 @@ func checkedLocalWorkspaceURL(raw string, port int) (string, error) {
 
 // Keep only the origin of the verified launch URL. Its path and query may
 // contain a single-use credential. Loopback aliases are distinct web origins.
+func officialWorkspaceExternalURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "claude.ai", "platform.claude.com", "console.anthropic.com":
+		return true
+	default:
+		return false
+	}
+}
+
 func workspaceDownloadOrigin(raw string) string {
 	if len(raw) > len("blob:") && strings.EqualFold(raw[:len("blob:")], "blob:") {
 		raw = raw[len("blob:"):]
@@ -136,6 +149,7 @@ type workspaceDownloads struct {
 	reserved                   map[string]bool
 	reveal                     func(string)
 	failed, unsupported        func()
+	post                       func(func())
 }
 
 func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
@@ -143,9 +157,14 @@ func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
 	// WKDownload's original URL, not every redirect; refusing ordinary HTTP(S)
 	// downloads keeps a same-origin attachment from redirecting elsewhere.
 	blob := len(e.URL) > len("blob:") && strings.EqualFold(e.URL[:len("blob:")], "blob:")
-	if !blob || d.origin == "" || workspaceDownloadOrigin(e.URL) != d.origin || !pathInside(d.downloads, e.Path) {
+	if !blob || d.origin == "" || workspaceDownloadOrigin(e.URL) != d.origin {
 		e.PreventDefault()
 		d.unsupported()
+		return
+	}
+	if !pathInside(d.downloads, e.Path) {
+		e.PreventDefault()
+		d.failed()
 		return
 	}
 	if d.staging == "" {
@@ -197,13 +216,18 @@ func (d *workspaceDownloads) done(result *mygo.Download) {
 		d.failed() // Native error descriptions can contain the entire URL.
 		return
 	}
-	path, err := d.publish(result.Path, destination)
-	if err != nil {
-		_ = os.Remove(result.Path)
-		d.failed()
-		return
-	}
-	d.reveal(path)
+	// WKDownloadDelegate calls this on the UI actor. Publishing may copy and
+	// sync a large file when the destination filesystem has no hard links, so
+	// complete it off the UI thread and marshal only feedback back to the window.
+	go func(stage, destination string) {
+		path, err := d.publish(stage, destination)
+		if err != nil {
+			_ = os.Remove(stage)
+			d.post(d.failed)
+			return
+		}
+		d.post(func() { d.reveal(path) })
+	}(result.Path, destination)
 }
 
 func pathInside(root, path string) bool {
@@ -269,17 +293,23 @@ func copyWorkspaceDownload(stage, destination string) (err error) {
 	if err != nil {
 		return err
 	}
-	target, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	// Build a fully synced and quarantined file under an unpredictable hidden
+	// name, then publish it atomically without replacing an existing download.
+	// A failed copy never exposes or removes the requested final pathname.
+	target, err := os.CreateTemp(filepath.Dir(destination), ".cs-manager-download-*.part")
 	if err != nil {
 		return err
 	}
-	committed := false
+	temp := target.Name()
+	closed, published := false, false
 	defer func() {
-		if closeErr := target.Close(); err == nil {
-			err = closeErr
+		if !closed {
+			if closeErr := target.Close(); err == nil {
+				err = closeErr
+			}
 		}
-		if !committed || err != nil {
-			_ = os.Remove(destination)
+		if !published {
+			_ = os.Remove(temp)
 		}
 	}()
 	if _, err = io.Copy(target, source); err != nil {
@@ -291,10 +321,18 @@ func copyWorkspaceDownload(stage, destination string) (err error) {
 	if err = target.Chmod(info.Mode().Perm()); err != nil {
 		return err
 	}
-	if err = copyWorkspaceQuarantine(stage, destination); err != nil {
+	if err = copyWorkspaceQuarantine(stage, temp); err != nil {
 		return err
 	}
-	committed = true
+	if err = target.Close(); err != nil {
+		closed = true
+		return err
+	}
+	closed = true
+	if err = unix.RenameatxNp(unix.AT_FDCWD, temp, unix.AT_FDCWD, destination, unix.RENAME_EXCL); err != nil {
+		return err
+	}
+	published = true
 	return nil
 }
 
@@ -343,19 +381,27 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 	}
 	w.workspaces[kind] = win
 	page := win.Page()
+	page.SetWindowOpenHandler(func(request mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if request.UserInitiated && officialWorkspaceExternalURL(request.URL) {
+			go mygo.Shell.OpenExternal(request.URL)
+		}
+		return nil
+	})
 	downloadRoot, _ := mygo.App.Path(mygo.PathDownloads)
 	downloads := workspaceDownloads{
 		origin: origin, downloads: downloadRoot,
-		pending: make(map[string]string), reserved: make(map[string]bool), reveal: revealWorkspaceDownload,
+		pending: make(map[string]string), reserved: make(map[string]bool), reveal: revealWorkspaceDownload, post: w.post,
 		unsupported: func() {
 			if w.win != nil && !w.win.IsDestroyed() {
 				w.homeTask.notice = "原生窗口只保存本工作区生成的产物；普通链接请在网页端打开。"
+				w.win.Show()
 				w.win.Invalidate()
 			}
 		},
 		failed: func() {
 			if w.win != nil && !w.win.IsDestroyed() {
 				w.homeTask.notice = "工作区文件下载失败，请重试。"
+				w.win.Show()
 				w.win.Invalidate()
 			}
 		},

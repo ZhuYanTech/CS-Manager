@@ -52,7 +52,7 @@ func TestPinnedOfficial(t *testing.T) {
 		hash.Write([]byte(name))
 		hash.Write(web[name])
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "b74eba799d53a7ed905e7b2cefa1579aff30d2073f40498e2f97a03f0672c627" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "c74d24969bd1552111c08576fc3b4ca616916ea12d86fade3da627be294b6a2c" {
 		t.Fatalf("unexpected SHA-256 for %d published web assets: %s", len(web), got)
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))

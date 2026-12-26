@@ -135,6 +135,13 @@ func (m *manager) cleanup(owner *os.File) {
 }
 
 func (m *manager) removeRoot(original os.FileInfo) {
+	if m.evidence != "" {
+		if log, err := os.ReadFile(filepath.Join(m.root, "manager.log")); err == nil {
+			if err := os.WriteFile(filepath.Join(m.evidence, "manager.log"), log, 0600); err != nil {
+				m.t.Error(err)
+			}
+		}
+	}
 	info, err := os.Lstat(m.root)
 	if err != nil || !info.IsDir() || !os.SameFile(original, info) {
 		m.t.Error("isolated test directory changed, refusing removal")

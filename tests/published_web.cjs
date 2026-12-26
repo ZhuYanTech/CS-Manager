@@ -101,3 +101,10 @@ test('the native model selector is not replaced by a Manager catalog', () => {
   const selector = evaluate(between(index, 'const Sy=e=>', 'function s2(') + '\n$Dt', {});
   assert.equal(selector({model_list_source: 'local_api'}), null);
 });
+
+test('all pinned artifact downloads use authenticated fetch and Blob URLs', () => {
+  assert.equal((index.match(/static canAnchorDownload\(\)\{return!1\}/g) || []).length, 1);
+  assert.ok(!index.includes('static canAnchorDownload(){if(hI())'));
+  assert.ok(index.includes('async downloadArtifactToFile'));
+  assert.ok(index.includes('async downloadVersionToFile'));
+});

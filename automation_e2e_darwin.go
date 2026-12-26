@@ -91,7 +91,11 @@ func init() {
 				panic(err)
 			}
 		}
-		mygo.App.WhenReady(func() { new(window).openWorkspaceWindow(target, localWorkspace) })
+		mygo.App.WhenReady(func() {
+			w := new(window)
+			w.post = func(done func()) { done() }
+			w.openWorkspaceWindow(target, localWorkspace)
+		})
 	}
 	if os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") != "1" {
 		listMacApps = func() ([]mygo.InstalledApp, error) { return nil, nil }

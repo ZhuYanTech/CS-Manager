@@ -19,6 +19,19 @@ func webFiles(data, picker []byte) (map[string][]byte, error) {
 	if err := replacePicker(web, picker); err != nil {
 		return nil, err
 	}
+	// WKDownload exposes only an anchor's initial URL, so the native window
+	// cannot safely follow ordinary HTTP downloads. Force this private web build
+	// through its authenticated fetch + Blob branch; the window then accepts only
+	// same-origin Blob URLs and keeps redirect handling inside fetch.
+	key := "assets/" + indexScript
+	text, err := rewrite(string(web[key]), edit{
+		`static canAnchorDownload(){if(hI())return!1;const t=ku();if(t===""||t.startsWith("/")&&!t.startsWith("//"))return!0;try{return new URL(t).origin===window.location.origin}catch{return!1}}`,
+		`static canAnchorDownload(){return!1}`,
+	})
+	if err != nil {
+		return nil, err
+	}
+	web[key] = []byte(text)
 	return relabel(web)
 }
 

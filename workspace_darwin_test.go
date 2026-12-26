@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -161,6 +162,26 @@ func TestWorkspaceDownloadOrigin(t *testing.T) {
 	}
 }
 
+func TestOfficialWorkspaceExternalURL(t *testing.T) {
+	for _, input := range []string{
+		"https://claude.ai/oauth/authorize?code=true",
+		"https://platform.claude.com/oauth/authorize",
+		"https://console.anthropic.com/oauth/code/callback?app=claude-science",
+	} {
+		if !officialWorkspaceExternalURL(input) {
+			t.Errorf("rejected official sign-in URL %q", input)
+		}
+	}
+	for _, input := range []string{
+		"http://claude.ai/oauth/authorize", "https://example.com/", "https://claude.ai.evil.test/",
+		"https://user@claude.ai/", "https://claude.ai:444/", "javascript:alert(1)", "not a URL",
+	} {
+		if officialWorkspaceExternalURL(input) {
+			t.Errorf("accepted external URL %q", input)
+		}
+	}
+}
+
 func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	dir, staging := t.TempDir(), t.TempDir()
 	first := filepath.Join(dir, "result.txt")
@@ -169,10 +190,11 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	var revealed []string
 	failures, unsupported := 0, 0
+	published := make(chan struct{}, 1)
 	d := workspaceDownloads{origin: "http://localhost:4321", downloads: dir, staging: staging,
 		pending: make(map[string]string), reserved: make(map[string]bool),
 		reveal: func(path string) { revealed = append(revealed, path) }, failed: func() { failures++ },
-		unsupported: func() { unsupported++ }}
+		unsupported: func() { unsupported++ }, post: func(done func()) { done(); published <- struct{}{} }}
 	url := d.origin + "/artifact?nonce=private"
 	start := func(raw, path string, allow bool) string {
 		t.Helper()
@@ -204,7 +226,12 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	d.done(&mygo.Download{URL: url, Path: stage2, Err: errors.New(url)})
 	d.done(&mygo.Download{URL: url, Path: stage1})
-	if failures != 2 || unsupported != 7 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
+	select {
+	case <-published:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out publishing downloaded artifact")
+	}
+	if failures != 4 || unsupported != 5 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
 		t.Fatalf("unexpected result: failures=%d unsupported=%d revealed=%v pending=%v", failures, unsupported, revealed, d.pending)
 	}
 	if got, err := os.ReadFile(first); err != nil || string(got) != "existing" {
@@ -242,14 +269,26 @@ func TestWorkspaceDownloadCopiesWithoutHardLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalLink := linkWorkspaceDownload
-	linkWorkspaceDownload = func(string, string) error { return unix.ENOTSUP }
+	insertedCollision := false
+	linkWorkspaceDownload = func(_, target string) error {
+		if target == destination && !insertedCollision {
+			insertedCollision = true
+			if err := os.WriteFile(destination, []byte("existing"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return unix.ENOTSUP
+	}
 	t.Cleanup(func() { linkWorkspaceDownload = originalLink })
 	d := workspaceDownloads{}
 	published, err := d.publish(stage, destination)
-	if err != nil || published != destination {
+	if err != nil || published != numberedDownloadPath(destination, 2) {
 		t.Fatalf("copy fallback failed: path=%q err=%v", published, err)
 	}
-	data, err := os.ReadFile(destination)
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "existing" {
+		t.Fatalf("collision was overwritten: %q %v", data, err)
+	}
+	data, err := os.ReadFile(published)
 	if err != nil || string(data) != "artifact" {
 		t.Fatalf("published bytes differ: %q %v", data, err)
 	}
@@ -257,8 +296,17 @@ func TestWorkspaceDownloadCopiesWithoutHardLinks(t *testing.T) {
 		t.Fatalf("staging file remains: %v", err)
 	}
 	value := make([]byte, len(quarantine))
-	if n, err := unix.Getxattr(destination, "com.apple.quarantine", value); err != nil || string(value[:n]) != quarantine {
+	if n, err := unix.Getxattr(published, "com.apple.quarantine", value); err != nil || string(value[:n]) != quarantine {
 		t.Fatalf("quarantine was not preserved: %q %v", value[:max(n, 0)], err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".cs-manager-download-") {
+			t.Fatalf("temporary download remains: %s", entry.Name())
+		}
 	}
 }
 
