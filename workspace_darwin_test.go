@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/sys/unix"
 )
 
 func TestLocalWorkspaceShowsActionsForCurrentModelCatalog(t *testing.T) {
@@ -104,7 +106,7 @@ func TestSavedWorkspaceKeepsControlsReachableAtMinimumSize(t *testing.T) {
 		workspace: workspaceState{Configured: true, Running: true, Model: p.Model}}
 	screen := ui.NewTester(w.view, 690, 480)
 	screen.SetDark(true)
-	if !screen.HasText("服务地址") || !screen.HasText("API Key") || !screen.HasText("本机版本") {
+	if !screen.HasText("服务地址") || !screen.HasText("API Key") || !screen.HasText("本机 Claude Science 版本") {
 		t.Fatal("saved connection fields must remain visible")
 	}
 	w.draft.Base = "http://127.0.0.1:3426"
@@ -137,6 +139,128 @@ func TestWorkspaceEndpointMatchesRuntimeContract(t *testing.T) {
 	}
 }
 
+func TestWorkspaceDownloadOrigin(t *testing.T) {
+	for input, want := range map[string]string{
+		"http://localhost:4321/?nonce=private":      "http://localhost:4321",
+		"HTTP://LOCALHOST:80":                       "http://localhost",
+		"https://[::1]:443/artifact%20name?q=a%2Fb": "https://[::1]",
+		"http://127.0.0.1:4321/files/name":          "http://127.0.0.1:4321",
+		"blob:http://localhost:4321/artifact":       "http://localhost:4321",
+	} {
+		if got := workspaceDownloadOrigin(input); got != want {
+			t.Errorf("origin(%q) = %q, want %q", input, got, want)
+		}
+	}
+	for _, input := range []string{"", "/relative", "//localhost/file", "file:///tmp/x", "blob:https://example.test/file", "data:text/plain,test",
+		"http://example.test", "http://localhost.example.test", "http://127.0.0.2", "http://[::2]", "http://::1",
+		"http://[localhost]", "http://localhost:", "http://localhost:0", "http://localhost:65536", "http://localhost:abc",
+		"http://u:p@localhost", "http://@localhost", "http://localhost/\\bad", "http://localhost/file name", "http://localhost/%xz", "http://localhost/?bad=%"} {
+		if got := workspaceDownloadOrigin(input); got != "" {
+			t.Errorf("accepted invalid download URL %q", input)
+		}
+	}
+}
+
+func TestWorkspaceDownloadCallbacks(t *testing.T) {
+	dir, staging := t.TempDir(), t.TempDir()
+	first := filepath.Join(dir, "result.txt")
+	if err := os.WriteFile(first, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var revealed []string
+	failures := 0
+	d := workspaceDownloads{origin: "http://localhost:4321", downloads: dir, staging: staging,
+		pending: make(map[string]string), reserved: make(map[string]bool),
+		reveal: func(path string) { revealed = append(revealed, path) }, failed: func() { failures++ }}
+	url := d.origin + "/artifact?nonce=private"
+	start := func(raw, path string, allow bool) string {
+		t.Helper()
+		e := mygo.DownloadEvent{URL: raw, Path: path, SuggestedName: "result.txt"}
+		before := failures
+		d.start(&e)
+		if e.DefaultPrevented() == allow || (failures == before) != allow {
+			t.Fatalf("unexpected decision or feedback: allowed=%t, expected=%t", !e.DefaultPrevented(), allow)
+		}
+		return e.Path
+	}
+	for _, raw := range []string{"https://localhost:4321/file", "http://localhost:4322/file", "http://127.0.0.1:4321/file", "https://example.test/"} {
+		start(raw, first, false)
+	}
+	start(url, first, false)
+	start("blob:"+url, "", false)
+	start("blob:"+url, filepath.Join(dir, "..", "outside"), false)
+	start("blob:"+url, filepath.Join(dir, strings.Repeat("x", 300)), false)
+	stage1 := start("blob:"+url, first, true)
+	stage2 := start("blob:"+url, first, true)
+	if stage1 == stage2 || filepath.Dir(stage1) != staging || filepath.Dir(stage2) != staging {
+		t.Fatal("downloads did not get private unique staging paths")
+	}
+	if err := os.WriteFile(stage1, []byte("one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stage2, []byte("two"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.done(&mygo.Download{URL: url, Path: stage2, Err: errors.New(url)})
+	d.done(&mygo.Download{URL: url, Path: stage1})
+	if failures != 9 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
+		t.Fatalf("unexpected result: failures=%d revealed=%v pending=%v", failures, revealed, d.pending)
+	}
+	if got, err := os.ReadFile(first); err != nil || string(got) != "existing" {
+		t.Fatal("existing file was replaced")
+	}
+	if got, err := os.ReadFile(revealed[0]); err != nil || string(got) != "one" {
+		t.Fatal("published bytes differ")
+	}
+}
+
+func TestWorkspaceDownloadCreatesStagingOnDemand(t *testing.T) {
+	dir := t.TempDir()
+	d := workspaceDownloads{origin: "http://localhost:4321", downloads: dir,
+		pending: make(map[string]string), reserved: make(map[string]bool), reveal: func(string) {}, failed: func() { t.Fatal("download rejected") }}
+	e := mygo.DownloadEvent{URL: "blob:http://localhost:4321/artifact", Path: filepath.Join(dir, "artifact.txt")}
+	d.start(&e)
+	if e.DefaultPrevented() || d.staging == "" || filepath.Dir(d.staging) != dir || filepath.Dir(e.Path) != d.staging {
+		t.Fatalf("staging was not created lazily: prevented=%t staging=%q path=%q", e.DefaultPrevented(), d.staging, e.Path)
+	}
+	d.close()
+	if _, err := os.Lstat(d.staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging directory was not removed: %v", err)
+	}
+}
+
+func TestWorkspaceDownloadCopiesWithoutHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	stage := filepath.Join(dir, "stage.part")
+	destination := filepath.Join(dir, "artifact.txt")
+	if err := os.WriteFile(stage, []byte("artifact"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	const quarantine = "0081;fixture;CS Manager;"
+	if err := unix.Setxattr(stage, "com.apple.quarantine", []byte(quarantine), 0); err != nil {
+		t.Fatal(err)
+	}
+	originalLink := linkWorkspaceDownload
+	linkWorkspaceDownload = func(string, string) error { return unix.ENOTSUP }
+	t.Cleanup(func() { linkWorkspaceDownload = originalLink })
+	d := workspaceDownloads{}
+	published, err := d.publish(stage, destination)
+	if err != nil || published != destination {
+		t.Fatalf("copy fallback failed: path=%q err=%v", published, err)
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil || string(data) != "artifact" {
+		t.Fatalf("published bytes differ: %q %v", data, err)
+	}
+	if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging file remains: %v", err)
+	}
+	value := make([]byte, len(quarantine))
+	if n, err := unix.Getxattr(destination, "com.apple.quarantine", value); err != nil || string(value[:n]) != quarantine {
+		t.Fatalf("quarantine was not preserved: %q %v", value[:max(n, 0)], err)
+	}
+}
+
 func TestWorkspaceRequiresCurrentRuntimeForReuse(t *testing.T) {
 	p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
 	source := pinnedSource()
@@ -147,6 +271,13 @@ func TestWorkspaceRequiresCurrentRuntimeForReuse(t *testing.T) {
 	r.Runtime = 6
 	if r.matchesWorkspace(p, source) {
 		t.Fatal("legacy script-based candidate should be rebuilt")
+	}
+	r.Runtime = 7
+	w := window{workspaceMode: localWorkspaceMode, draft: p, saved: p,
+		state:     updateState{Installed: source, DetectedPath: "/Applications/Claude Science.app"},
+		workspace: workspaceState{Running: true, Configured: r.matchesWorkspace(p, source), Model: p.Model}}
+	if w.canVisitWorkspace() || w.customLaunchBlock() == "" {
+		t.Fatal("both launch entries must require stopping the running revision 7 daemon")
 	}
 	r.Runtime = runtimeRevision
 	if !r.matchesWorkspace(p, source) {

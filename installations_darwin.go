@@ -18,22 +18,23 @@ type macBuild struct {
 	id   appIdentity
 }
 type macLauncher struct {
-	workspaces              map[string]*mygo.Window
-	launch                  *launchProgress
-	draft, saved            workspacePrefs
-	workspace               workspaceState
-	catalogModels           []string
-	catalogBase             string
-	workspaceMode           int
-	modelKey                sessionKey
-	builds                  []macBuild
-	defaultApp              string
-	extraApps               []string
-	feedPending, feedFailed bool
-	feedGeneration          uint64
-	otherRunning            string
-	probing                 bool
-	generation              uint64
+	workspaces     map[string]*mygo.Window
+	launch         *launchProgress
+	draft, saved   workspacePrefs
+	workspace      workspaceState
+	catalogModels  []string
+	catalogBase    string
+	workspaceMode  int
+	modelKey       sessionKey
+	builds         []macBuild
+	defaultApp     string
+	extraApps      []string
+	feedPending    bool
+	feedErr        error
+	feedGeneration uint64
+	otherRunning   string
+	probing        bool
+	generation     uint64
 }
 
 type workspacePrefs struct{ Base, Model, Source string }
@@ -171,7 +172,7 @@ func (w *window) scanInstallations(preferred string) {
 func (w *window) checkLatestOnOpen() {
 	w.feedGeneration++
 	seq := w.feedGeneration
-	w.feedPending, w.feedFailed = true, false
+	w.feedPending, w.feedErr = true, nil
 	win := w.win
 	go func() {
 		r, err := latestRelease(context.Background())
@@ -179,7 +180,7 @@ func (w *window) checkLatestOnOpen() {
 			if seq != w.feedGeneration {
 				return
 			}
-			w.feedPending, w.feedFailed = false, err != nil
+			w.feedPending, w.feedErr = false, err
 			if err == nil {
 				w.state.setLatestMacRelease(r.Version)
 			}

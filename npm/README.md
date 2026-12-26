@@ -9,7 +9,9 @@ cs-manager
 
 On macOS, select a verified version and choose Original mode or Custom models on the launch screen or in the menu bar. Original mode opens the official desktop app. Custom models uses a separate desktop window with an isolated backend. In either mode, the web button opens your workspace in the system default browser. Click it again at any time to get a fresh link to the same running backend. The manager tracks the desktop app and backend independently of browser tabs.
 
-Custom launch requires official version 0.1.76 and a local HTTP service supporting Anthropic Messages without authentication. Remote HTTPS and key-protected endpoints support catalog discovery and selection only. Keys stay in memory and are cleared when the address changes. The model library saves local profiles and can apply compatible entries to the custom launch screen.
+Use the model discovery button in the manager to query a service’s catalog. Selecting a model ID there updates the launch configuration. Remote HTTPS and key-protected endpoints support manual catalog discovery. Catalog keys stay in memory and are cleared when the address changes.
+
+Opening the isolated workspace requires verified Claude Science 0.1.76 and a local HTTP service that supplies its catalog without a key. You can sign in through the official Claude account flow. Version 0.1.76 provides no supported authorization for external inference. Even after sign-in, the isolated workspace cannot select an external model or run inference. It does not fall back to an official model or send it your prompt.
 
 Use `cs-manager launch` to start the official macOS app and `cs-manager launch-local` to open its workspace in your default browser. Use `cs-manager start` and `cs-manager stop` to control the official background instance on macOS or Linux.
 

@@ -79,8 +79,11 @@ func TestMacHomeInstanceControls(t *testing.T) {
 		}
 	}
 	button("安装官方版", false)
-	w.feedFailed = true // A failed release check must not conceal a first install.
+	w.feedErr = errors.New("官方更新源返回 HTTP 503")
 	screen.Frame()
+	if !screen.HasText("最新版本待确认") || !screen.HasText("官方更新源返回 HTTP 503。点「检查版本」重试。") {
+		t.Fatal("failed release check should explain why and how to retry")
+	}
 	button("安装官方版", false)
 	w.state.DetectedPath = "/Applications/Claude Science.app"
 	screen.Frame()

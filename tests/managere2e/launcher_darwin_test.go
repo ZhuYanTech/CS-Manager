@@ -2,6 +2,7 @@ package managere2e
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -158,7 +159,7 @@ func (m *manager) stop() {
 
 func (m *manager) openWeb(count int) daemon {
 	label, timeout := "打开网页端", 45*time.Second
-	if count == 1 {
+	if m.stopped() {
 		label, timeout = "启动网页端", 210*time.Second
 	}
 	entry := m.launchEntry("workspace-browser")
@@ -197,22 +198,57 @@ func (m *manager) catalogOnlySince(offset int) {
 	}
 }
 
+func (m *manager) migrateRunningWorkspace(old daemon) daemon {
+	m.t.Helper()
+	// The receipt is outside the signed bundle. Mark this private live daemon
+	// as revision 7 after the launcher cached its status, then use its APP button.
+	path := filepath.Join(m.root, "support/escape-workspace/builds/current/manager-receipt.json")
+	raw, err := os.ReadFile(path)
+	m.check(err)
+	var receipt map[string]json.RawMessage
+	m.check(json.Unmarshal(raw, &receipt))
+	var current int
+	m.check(json.Unmarshal(receipt["runtime_revision"], &current))
+	m.require(current > 7, "new workspace still has the old runtime revision")
+	receipt["runtime_revision"] = json.RawMessage("7")
+	raw, err = json.Marshal(receipt)
+	m.check(err)
+	m.check(os.WriteFile(path, raw, 0600))
+	m.act(m.launchEntry("workspace-window"), "press", "")
+	m.until("outdated runtime rejected", func(nodes tree) bool {
+		return nodes.mentions("当前工作区与已保存配置不符") && nodes.enabled("workspace-window").ID == "" && nodes.enabled("workspace-browser").ID == ""
+	})
+	m.require(m.window("page").ID == 0 && m.control("status") == old, "opening the old workspace changed its window or daemon")
+	m.stop()
+	fresh := m.openWeb(3)
+	m.require(fresh.StartedAt != old.StartedAt, "migration reused the old daemon generation")
+	raw, err = os.ReadFile(path)
+	m.check(err)
+	var rebuilt struct {
+		Runtime int `json:"runtime_revision"`
+	}
+	m.check(json.Unmarshal(raw, &rebuilt))
+	m.require(rebuilt.Runtime == current, "migration did not rebuild the current runtime")
+	return fresh
+}
+
 func (m *manager) entries(report map[string]any) {
 	session := m.openWeb(1)
 	m.require(m.window("page").ID == 0 && m.nodes().enabled("workspace-window").ID != "", "web launch blocked APP")
 	m.capture(m.main, "web-running")
 	m.require(m.openWeb(2) == session, "reopening web restarted the daemon")
+	session = m.migrateRunningWorkspace(session)
 	m.require(m.openApp(210*time.Second) == session, "APP did not share the running daemon")
 	m.until("independent APP state", func(nodes tree) bool {
-		return slices.Contains(nodes.label("APP 运行中").States, "disabled") &&
-			nodes.enabled("workspace-window").ID == "" && nodes.enabled("workspace-browser").Label == "打开网页端"
+		return nodes.enabled("workspace-window").Label == "返回 APP" && nodes.enabled("workspace-browser").Label == "打开网页端"
 	})
 	m.capture(m.main, "app-open")
-	m.require(m.openWeb(3) == session, "APP and web did not share the daemon")
-	m.require(m.nodes().enabled("workspace-window").ID == "", "web access unlocked the active APP")
+	m.require(m.openWeb(4) == session, "APP and web did not share the daemon")
+	m.press("workspace-window")
+	m.require(m.window("page").ID == m.page && m.control("status") == session, "returning to APP replaced the window or daemon")
 	const draft = "http://localhost:3426"
 	m.act(m.field("workspace-endpoint"), "setValue", draft)
-	m.require(m.openWeb(4) == session, "pending edit changed running workspace")
+	m.require(m.openWeb(5) == session, "pending edit changed running workspace")
 	m.require(m.field("workspace-endpoint").Value == draft, "web access discarded draft")
 	m.pressLabel("取消更改")
 	m.stop()
@@ -221,7 +257,8 @@ func (m *manager) entries(report map[string]any) {
 	m.capture(m.main, "stopped")
 	m.catalogOnlySince(0)
 	report["isolated_native_app_window"] = "passed"
-	report["fresh_browser_handoffs"] = 4
+	report["runtime_revision_migration"] = "passed"
+	report["fresh_browser_handoffs"] = 5
 	report["same_daemon"] = "passed"
 	report["model_draft_preserved"] = "passed"
 	report["stop"] = "passed"

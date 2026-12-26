@@ -6,7 +6,7 @@ const runtime = require('../resources/workspace/local-runtime.cjs');
 function exercise({url = 'http://127.0.0.1:8765/?nonce=synthetic-once', action = 'http://127.0.0.1:8765/api/auth/nonce',
   hidden = 'synthetic-once', forms = 1, method = 'post', dest = 1} = {}) {
   process.env.CS_LOCAL_MODE = '1';
-  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:8765';
+  process.env.CS_LOCAL_BASE_URL = 'http://127.0.0.1:8765';
   const script = runtime.nonceScript().replace(/^<script>/, '').replace(/<\/script>$/, '');
   let submitted = 0;
   const form = {

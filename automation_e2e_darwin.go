@@ -23,7 +23,7 @@ import (
 type offlineAcceptanceTransport struct{}
 
 func (offlineAcceptanceTransport) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, errors.New("official network disabled during local acceptance")
+	return nil, errors.New("离线验收已关闭官方更新请求")
 }
 
 func init() {
@@ -76,6 +76,23 @@ func init() {
 		}
 		os.Exit(0)
 	}()
+	if target := os.Getenv("CS_MANAGER_E2E_DOWNLOAD_URL"); target != "" {
+		if workspaceDownloadOrigin(target) == "" {
+			panic("invalid download fixture address")
+		}
+		dir := filepath.Join(root, "downloads")
+		mygo.App.SetPath(mygo.PathDownloads, dir)
+		// Replace only the Finder handoff. WebKit writes the real file.
+		revealWorkspaceDownload = func(path string) {
+			if filepath.Dir(path) != dir {
+				panic("download outside fixture directory")
+			}
+			if err := os.WriteFile(filepath.Join(root, "revealed"), []byte(filepath.Base(path)), 0600); err != nil {
+				panic(err)
+			}
+		}
+		mygo.App.WhenReady(func() { new(window).openWorkspaceWindow(target, localWorkspace) })
+	}
 	if os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") != "1" {
 		listMacApps = func() ([]mygo.InstalledApp, error) { return nil, nil }
 		managerInitialPath = func() string { return filepath.Join(root, "uninstalled", "Claude Science.app") }

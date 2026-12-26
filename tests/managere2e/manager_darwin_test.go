@@ -21,6 +21,7 @@ type manager struct {
 	ctx              context.Context
 	repo, root, data string
 	evidence         string
+	downloadFixture  string
 	provider         *provider
 	app              *exec.Cmd
 	done             chan struct{}
@@ -177,6 +178,9 @@ func (m *manager) launch(mode string, inspect bool) {
 		"HOME=" + home, "CFFIXED_USER_HOME=" + home, "TMPDIR=" + tmp, "MYGO_AUTOMATION=" + socket,
 		"CS_MANAGER_E2E_ROOT=" + m.root, "CS_MANAGER_E2E_SOURCE=" + source,
 	}
+	if m.downloadFixture != "" {
+		m.app.Env = append(m.app.Env, "CS_MANAGER_E2E_DOWNLOAD_URL="+m.downloadFixture)
+	}
 	if inspect {
 		m.app.Env = append(m.app.Env, "CS_MANAGER_E2E_INSPECT_INSTALLED=1")
 	}
@@ -224,8 +228,8 @@ func TestManagerE2E(t *testing.T) {
 	mode := os.Getenv("CS_MANAGER_E2E")
 	switch mode {
 	case "":
-		t.Skip("set CS_MANAGER_E2E=full, entries, catalog or compact to run the isolated macOS app")
-	case "full", "entries", "catalog", "compact":
+		t.Skip("set CS_MANAGER_E2E=full, entries, catalog, compact or download to run the isolated macOS app")
+	case "full", "entries", "catalog", "compact", "download":
 	default:
 		t.Fatal("unknown CS_MANAGER_E2E mode")
 	}
@@ -251,6 +255,10 @@ func TestManagerE2E(t *testing.T) {
 		m.evidence, err = os.MkdirTemp("/private/tmp", "csm-evidence-")
 		m.check(err)
 		fmt.Println("Private E2E evidence:", m.evidence)
+	}
+	if mode == "download" {
+		m.testDownloads()
+		return
 	}
 	m.launch(mode, inspect)
 	report := m.launcher(inspect, mode == "compact")

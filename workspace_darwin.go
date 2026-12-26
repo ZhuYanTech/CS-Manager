@@ -3,12 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/unix"
 )
 
 var openExternal = mygo.Shell.OpenExternal
@@ -88,8 +93,245 @@ func checkedLocalWorkspaceURL(raw string, port int) (string, error) {
 	return target, nil
 }
 
+// Keep only the origin of the verified launch URL. Its path and query may
+// contain a single-use credential. Loopback aliases are distinct web origins.
+func workspaceDownloadOrigin(raw string) string {
+	if len(raw) > len("blob:") && strings.EqualFold(raw[:len("blob:")], "blob:") {
+		raw = raw[len("blob:"):]
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || strings.ContainsAny(raw, "\\\"<> \r\n\t") || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return ""
+		}
+		host = strings.TrimSuffix(host, ":"+port)
+		port = strconv.FormatUint(n, 10)
+	}
+	switch host {
+	case "localhost", "127.0.0.1", "[::1]":
+	default:
+		return ""
+	}
+	if _, err := url.QueryUnescape(u.RawQuery); err != nil {
+		return ""
+	}
+	if port != "" && !(u.Scheme == "http" && port == "80" || u.Scheme == "https" && port == "443") {
+		host += ":" + port
+	}
+	return u.Scheme + "://" + host
+}
+
+// MyGo invokes the Darwin download delegates and window lifecycle callbacks
+// on the main thread. Each window owns its pending destinations. WebKit may
+// ask twice for the same path before the first file exists on disk.
+type workspaceDownloads struct {
+	origin, downloads, staging string
+	pending                    map[string]string
+	reserved                   map[string]bool
+	reveal                     func(string)
+	failed                     func()
+}
+
+func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
+	// Workspace artifacts are Blob downloads. MyGo v0.10.0 exposes only a
+	// WKDownload's original URL, not every redirect; refusing ordinary HTTP(S)
+	// downloads keeps a same-origin attachment from redirecting elsewhere.
+	blob := len(e.URL) > len("blob:") && strings.EqualFold(e.URL[:len("blob:")], "blob:")
+	if !blob || d.origin == "" || workspaceDownloadOrigin(e.URL) != d.origin || !pathInside(d.downloads, e.Path) {
+		e.PreventDefault()
+		d.failed()
+		return
+	}
+	if d.staging == "" {
+		var err error
+		d.staging, err = os.MkdirTemp(d.downloads, ".cs-manager-downloads-")
+		if err != nil {
+			e.PreventDefault()
+			d.failed()
+			return
+		}
+	}
+	destination, err := d.reserve(e.Path)
+	if err != nil {
+		e.PreventDefault()
+		d.failed()
+		return
+	}
+	stage, err := os.CreateTemp(d.staging, "artifact-*.part")
+	if err != nil {
+		e.PreventDefault()
+		delete(d.reserved, destination)
+		d.failed()
+		return
+	}
+	stagePath := stage.Name()
+	if err := stage.Close(); err != nil || os.Remove(stagePath) != nil {
+		e.PreventDefault()
+		delete(d.reserved, destination)
+		_ = os.Remove(stagePath)
+		d.failed()
+		return
+	}
+	// WebKit writes to a private, unpredictable path. It never receives the
+	// user's final destination, so its unconditional preflight removal cannot
+	// race with and delete a file another app just created in Downloads.
+	e.Path = stagePath
+	d.pending[stagePath] = destination
+}
+
+func (d *workspaceDownloads) done(result *mygo.Download) {
+	destination, ok := d.pending[result.Path]
+	if !ok {
+		return
+	}
+	delete(d.pending, result.Path)
+	delete(d.reserved, destination)
+	if result.Err != nil {
+		_ = os.Remove(result.Path)
+		d.failed() // Native error descriptions can contain the entire URL.
+		return
+	}
+	path, err := d.publish(result.Path, destination)
+	if err != nil {
+		_ = os.Remove(result.Path)
+		d.failed()
+		return
+	}
+	d.reveal(path)
+}
+
+func pathInside(root, path string) bool {
+	if root == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func numberedDownloadPath(path string, n int) string {
+	ext := filepath.Ext(path)
+	return strings.TrimSuffix(path, ext) + " (" + strconv.Itoa(n) + ")" + ext
+}
+
+func (d *workspaceDownloads) reserve(path string) (string, error) {
+	base := path
+	for n := 2; ; n++ {
+		_, err := os.Lstat(path)
+		switch {
+		case err == nil || d.reserved[path]:
+			path = numberedDownloadPath(base, n)
+		case errors.Is(err, fs.ErrNotExist):
+			d.reserved[path] = true
+			return path, nil
+		default:
+			return "", err
+		}
+	}
+}
+
+var linkWorkspaceDownload = os.Link
+
+func (d *workspaceDownloads) publish(stage, destination string) (string, error) {
+	base := destination
+	for n := 2; ; n++ {
+		if err := linkWorkspaceDownload(stage, destination); err == nil {
+			_ = os.Remove(stage)
+			return destination, nil
+		} else if errors.Is(err, fs.ErrExist) {
+			destination = numberedDownloadPath(base, n)
+			continue
+		}
+		if err := copyWorkspaceDownload(stage, destination); err == nil {
+			_ = os.Remove(stage)
+			return destination, nil
+		} else if errors.Is(err, fs.ErrExist) {
+			destination = numberedDownloadPath(base, n)
+			continue
+		} else {
+			return "", err
+		}
+	}
+}
+
+func copyWorkspaceDownload(stage, destination string) (err error) {
+	source, err := os.Open(stage)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	target, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if closeErr := target.Close(); err == nil {
+			err = closeErr
+		}
+		if !committed || err != nil {
+			_ = os.Remove(destination)
+		}
+	}()
+	if _, err = io.Copy(target, source); err != nil {
+		return err
+	}
+	if err = target.Sync(); err != nil {
+		return err
+	}
+	if err = target.Chmod(info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err = copyWorkspaceQuarantine(stage, destination); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+func copyWorkspaceQuarantine(source, destination string) error {
+	const attribute = "com.apple.quarantine"
+	size, err := unix.Getxattr(source, attribute, nil)
+	if errors.Is(err, unix.ENOATTR) || errors.Is(err, unix.ENOTSUP) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	value := make([]byte, size)
+	if _, err := unix.Getxattr(source, attribute, value); err != nil {
+		return err
+	}
+	return unix.Setxattr(destination, attribute, value, 0)
+}
+
+func (d *workspaceDownloads) close() {
+	for stage := range d.pending {
+		_ = os.Remove(stage)
+	}
+	if d.staging != "" {
+		_ = os.Remove(d.staging)
+	}
+}
+
+var revealWorkspaceDownload = mygo.Shell.ShowItemInFolder
+
 func (w *window) openWorkspaceWindow(target, kind string) {
 	if w.workspaces[kind] != nil {
+		return
+	}
+	origin := workspaceDownloadOrigin(target)
+	if origin == "" {
+		w.homeTask.notice = "无法核实工作区地址，请重试。"
 		return
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
@@ -100,7 +342,24 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 		w.workspaces = make(map[string]*mygo.Window)
 	}
 	w.workspaces[kind] = win
+	page := win.Page()
+	downloadRoot, _ := mygo.App.Path(mygo.PathDownloads)
+	downloads := workspaceDownloads{
+		origin: origin, downloads: downloadRoot,
+		pending: make(map[string]string), reserved: make(map[string]bool), reveal: revealWorkspaceDownload,
+		failed: func() {
+			if w.win != nil && !w.win.IsDestroyed() {
+				w.homeTask.notice = "工作区文件下载失败，请重试。"
+				w.win.Invalidate()
+			}
+		},
+	}
+	offStart := page.OnWillDownload(downloads.start)
+	offDone := page.OnDownloadDone(downloads.done)
 	win.OnClosed(func() {
+		offStart()
+		offDone()
+		downloads.close()
 		if w.workspaces[kind] == win {
 			delete(w.workspaces, kind)
 			if w.win != nil && !w.win.IsDestroyed() {
@@ -113,10 +372,12 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 			delete(w.workspaces, kind)
 			win.Close()
 			w.homeTask.notice = "工作区页面加载失败，可重试或改用浏览器。"
-			w.win.Invalidate()
+			if w.win != nil && !w.win.IsDestroyed() {
+				w.win.Invalidate()
+			}
 		}
 	})
-	if err := win.Page().LoadURL(target); err != nil {
+	if err := page.LoadURL(target); err != nil {
 		win.Close()
 		w.homeTask.notice = "无法打开工作区，可重试或改用浏览器。"
 	}

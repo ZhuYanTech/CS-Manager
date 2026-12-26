@@ -133,6 +133,143 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 	}
 }
 
+func TestLauncherStopActions(t *testing.T) {
+	for mode, stop := range []string{"停止本地实例", "停止后台"} {
+		t.Run(stop, func(t *testing.T) {
+			running := true
+			p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "local-model"}
+			w := window{page: homePage, ready: true, workspaceMode: mode, saved: p, draft: p,
+				state:     updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app", LocalRunning: &running},
+				workspace: workspaceState{Running: true, Configured: true, Model: p.Model}}
+			s := ui.NewTester(w.view, 690, 448)
+			for _, label := range []string{stop, "启动 APP", "打开网页端"} {
+				button, ok := s.AccessByRole(ui.RoleButton, label)
+				if !ok || button.Disabled || button.Offscreen || button.Bounds.W != 120 || button.Bounds.H != 35 {
+					t.Fatalf("unexpected %s button: %+v", label, button)
+				}
+			}
+			b, _ := s.AccessByRole(ui.RoleButton, stop)
+			x, y := b.Bounds.X+8, b.Bounds.Y+b.Bounds.H/2
+			resting := s.Image().RGBAAt(int(x), int(y))
+			s.Move(x, y)
+			s.Advance(250 * time.Millisecond)
+			if hovered := s.Image().RGBAAt(int(x), int(y)); hovered == resting {
+				t.Fatal("hover should change the stop button background")
+			}
+			clickControl(t, s, ui.RoleButton, stop)
+			if !s.HasText(stop+"？") || !s.HasText("中断正在运行的任务") {
+				t.Fatal("stop confirmation must identify the service and warn about interrupted tasks")
+			}
+			clickControl(t, s, ui.RoleButton, "取消")
+			if w.confirm != "" || !w.backendRunning() || w.homeTask.busy() {
+				t.Fatal("cancel should keep the backend running")
+			}
+			w.homeTask.operation = reading
+			s.Frame()
+			for _, label := range []string{stop, "启动 APP", "打开网页端"} {
+				if b, ok := s.AccessByRole(ui.RoleButton, label); !ok || !b.Disabled {
+					t.Fatalf("%s should be disabled while busy", label)
+				}
+			}
+		})
+	}
+}
+
+func TestLauncherFeedbackSettles(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduceMotion=%t", reduced), func(t *testing.T) {
+			p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "local-model"}
+			w := window{page: homePage, ready: true, draft: p, saved: p,
+				state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
+			s := ui.NewTester(w.view, 690, 448)
+			s.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			if err := s.Click(localWorkspace); err != nil {
+				t.Fatal(err)
+			}
+			if !s.HasText("可打开隔离工作区；自定义推理未启用") {
+				t.Fatal("missing first-launch guidance")
+			}
+			settle := func() {
+				t.Helper()
+				s.Advance(time.Second)
+				if s.FramePending() {
+					t.Fatal("launcher still requesting frames")
+				}
+			}
+			entering, ok := s.Find("模型配置")
+			settle()
+			settled, shown := s.Find("模型配置")
+			if !ok || !shown || reduced && entering != settled {
+				t.Fatalf("unexpected mode panel motion: %v -> %v", entering, settled)
+			}
+			w.workspace = workspaceState{Running: true, Configured: true, Model: p.Model}
+			s.Frame()
+			if !s.HasText("APP 和网页端共用后台；自定义推理未启用") || !s.HasText("后台运行中") {
+				t.Fatal("missing live workspace guidance")
+			}
+			settle()
+			w.homeTask.notice = "操作已完成"
+			s.Frame()
+			if !s.HasText(w.homeTask.notice) || !reduced && !s.FramePending() {
+				t.Fatal("expected the footer message to change")
+			}
+			settle()
+			if err := s.Click(officialWorkspace); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := s.AccessByRole(ui.RoleButton, "停止后台"); ok {
+				t.Fatal("outgoing panel still accepts actions")
+			}
+			settle()
+		})
+	}
+}
+
+func TestLauncherKeyboardCatalogAndStableActions(t *testing.T) {
+	requests := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.RequestURI()
+		fmt.Fprint(rw, `{"data":[{"id":"local-model"}]}`)
+	}))
+	defer server.Close()
+	updates := make(chan func(), 1)
+	w := window{page: homePage, ready: true, post: func(f func()) { updates <- f },
+		state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
+	screen := ui.NewTester(w.view, 690, 448)
+	app, _ := screen.Find("启动 APP")
+	web, _ := screen.Find("启动网页端")
+	if err := screen.Click(localWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, screen, ui.RoleTextField, "模型服务地址")
+	screen.Type(server.URL)
+	screen.Key(0, ui.KeyEnter)
+	select {
+	case update := <-updates:
+		update()
+	case <-time.After(3 * time.Second):
+		t.Fatal("Enter did not fetch the catalog")
+	}
+	screen.Frame()
+	if len(requests) != 1 || <-requests != "GET /v1/models?limit=100" || w.draft.Model != "local-model" {
+		t.Fatal("expected one catalog request and its selected model")
+	}
+	for _, mode := range []string{officialWorkspace, localWorkspace} {
+		if err := screen.Click(mode); err != nil {
+			t.Fatal(err)
+		}
+		for label, before := range map[string]ui.Rect{"启动 APP": app, "启动网页端": web} {
+			after, ok := screen.Find(label)
+			if !ok || after != before {
+				t.Fatalf("%s moved from %v to %v", label, before, after)
+			}
+		}
+	}
+	if w.draft.Base != server.URL || w.draft.Model != "local-model" || !w.hasCatalog() {
+		t.Fatal("mode switch discarded the catalog")
+	}
+}
+
 func TestLaunchProgressLifecycle(t *testing.T) {
 	for _, mode := range []int{officialWorkspaceMode, localWorkspaceMode} {
 		for _, web := range []bool{false, true} {

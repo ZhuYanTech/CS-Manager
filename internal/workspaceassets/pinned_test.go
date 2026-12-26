@@ -52,7 +52,7 @@ func TestPinnedOfficial(t *testing.T) {
 		hash.Write([]byte(name))
 		hash.Write(web[name])
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "45f5646f903d8245b0259199dd853744f0021e07ae654b1d19dbee87f60a3a7e" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "b74eba799d53a7ed905e7b2cefa1579aff30d2073f40498e2f97a03f0672c627" {
 		t.Fatalf("unexpected SHA-256 for %d published web assets: %s", len(web), got)
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))
@@ -71,7 +71,7 @@ func TestPinnedOfficial(t *testing.T) {
 		}
 		t.Logf("syntax checked Bun and %d web scripts", scripts)
 		sources := make(map[string]string)
-		for _, script := range []string{indexScript, panelScript, projectScript, connectorScript} {
+		for _, script := range []string{indexScript} {
 			stem := strings.TrimSuffix(script, ".js")
 			for _, name := range names {
 				if strings.HasPrefix(name, "assets/"+stem+"-cs-local-") && strings.HasSuffix(name, ".js") {
@@ -96,6 +96,10 @@ func TestPinnedOfficial(t *testing.T) {
 func checkEntry(t *testing.T, entry []byte) {
 	t.Helper()
 	for _, marker := range []string{
+		`function U2(e,t){if(!t)throw new hk("This build requires signing in with your Claude account. API keys are not supported.");if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
+		`async function Vln(e,t){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
+		`async function _$i(e,t){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
+		`async executeRequest(e){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
 		`function dbo(e,t=csRelease.fileKeysOnly(e)?null:Yfl(`,
 		`return g(y);csRelease.requireFreshKeys(e);if(t){`,
 		`e.post("/api/preferences/choose-folder",{preHandler:mN},csRelease.pickFolder)`,
@@ -129,7 +133,7 @@ func checkEntry(t *testing.T, entry []byte) {
 	}
 	hash.Write([]byte("`"))
 	hash.Write(bytes.TrimRight(suffix, " "))
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "8f41c62cb3740b0e50a23b65937a928b0d62882db62774cee9ae908f1f57501a" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "ac707e7e413b9d783bac955bd52819983cfcdfe9f6f898817a960ed66d97f7cf" {
 		t.Fatalf("unexpected normalized entry SHA-256: %s", got)
 	}
 }

@@ -74,10 +74,13 @@ func TestBrowserRemainsAvailableWhileRunning(t *testing.T) {
 			if app {
 				appLabel = "APP 运行中"
 			}
+			if app && mode == localWorkspaceMode {
+				appLabel = "返回 APP"
+			}
 			for _, op := range []operation{idle, changing, idle} {
 				w.homeTask.operation = op
 				screen.Frame()
-				for label, disabled := range map[string]bool{appLabel: app || op != idle, "打开网页端": op != idle} {
+				for label, disabled := range map[string]bool{appLabel: app && mode == officialWorkspaceMode || op != idle, "打开网页端": op != idle} {
 					a, ok := screen.AccessByRole(ui.RoleButton, label)
 					if !ok || a.Disabled != disabled || a.Offscreen {
 						t.Fatalf("mode=%d app=%t op=%d %s disabled=%t found=%t", mode, app, op, label, a.Disabled, ok)

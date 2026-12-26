@@ -250,10 +250,11 @@ func (w *window) customLaunchBlock() string {
 
 func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
 	t := c.Theme()
-	launchGroup(c).Padding(sp.pad, 18).Gap(sp.gap + 2).Children(func() {
+	launchGroup(c.Key("local-connection")).Padding(sp.pad, 18).Gap(sp.gap + 2).Transition(launcherPanelMotion).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(23).Gap(10).Children(func() {
 			ui.Icon(c, modelIcon).FontSize(t.Rem(1.32)).TextColor(t.Accent)
 			ui.Text(c, "模型配置").FontSize(t.Rem(1.15)).FontWeight(600).Role(ui.RoleHeading)
+			w.launchStatus(c)
 			if w.hasCatalog() {
 				ui.Badge(c, fmt.Sprintf("已获取 %d 个模型", len(w.catalogModels))).Background(t.Success.Alpha(.12)).TextColor(t.Success).Role(ui.RoleStatus)
 			}
@@ -268,17 +269,25 @@ func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
 					}
 				})
 			} else {
-				hint := "启动需本机 HTTP，远程 HTTPS 仅可获取模型"
+				hint := "可查询目录；此版本不支持外部模型推理"
 				ui.Text(c, hint).FontSize(t.Rem(.94)).TextColor(t.TextMuted)
 			}
 		})
 		ui.Form(c, func() {
 			ui.Field(c, "服务地址", func() {
-				if ui.TextInput(c.Key("workspace-endpoint"), &w.draft.Base).Label("模型服务地址").
-					Placeholder("http://127.0.0.1:3425/v1").FillWidth().Disabled(w.homeTask.busy()).Changed() {
-					w.modelKey.clear()
-					w.invalidateCatalog()
-				}
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					endpoint := ui.TextInput(c.Key("workspace-endpoint"), &w.draft.Base).Label("模型服务地址").
+						Placeholder("http://127.0.0.1:3425/v1").Grow(1).MinWidth(0).Disabled(w.homeTask.busy())
+					if endpoint.Changed() {
+						w.modelKey.clear()
+						w.invalidateCatalog()
+					}
+					canFetch := !w.homeTask.busy() && strings.TrimSpace(w.draft.Base) != ""
+					fetch := iconButton(c.Key("workspace-catalog"), "获取模型", reloadIcon, false).TextColor(t.Accent).Width(116).Disabled(!canFetch)
+					if canFetch && (endpoint.Submitted() || fetch.Clicked()) {
+						w.refreshCatalog()
+					}
+				})
 			})
 			ui.Field(c, "API Key", func() {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -305,7 +314,6 @@ func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
 					} else {
 						ui.TextInput(c.Key("workspace-default"), &w.draft.Model).Label("默认模型").Placeholder("获取后选择模型").ReadOnly(true).Grow(1).MinWidth(0)
 					}
-					iconButton(c.Key("workspace-catalog"), "获取模型", reloadIcon, false).TextColor(t.Accent).Width(116).Disabled(w.homeTask.busy() || strings.TrimSpace(w.draft.Base) == "").OnClick(w.refreshCatalog)
 				})
 			})
 

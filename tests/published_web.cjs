@@ -5,8 +5,6 @@ const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
 
 const assets = JSON.parse(readFileSync(0, 'utf8'));
-const panel = assets['ControlPanelModal-eydnf6zm'];
-const project = assets['ProjectSettings-kkg1tokm'];
 const index = assets['index-hy9frvzd'];
 const ids = ['custom/initial', 'claude-custom-test'];
 
@@ -89,98 +87,17 @@ test('folder picker waits for explicit confirmation and never browses an ungrant
   assert.equal(closed, true);
 });
 
-test('settings account section hides account controls even when account data is present', () => {
-  const start = 'An=e.jsxs("div",{className:"p-4",children:[';
-  const expression = between(panel, start, ',e.jsxs(me,{title:"Model"').slice(start.length);
-  const display = apiMode => evaluate(`(${expression})`, {
-    ...componentNames('me W O Ts Ya Va Sr _e'), e: jsx, D: {api_mode: apiMode},
-    Bt: true, Ke: 'fixture account', He: 'fixture', lt: false, ct: true, vn: '#billing',
-    Se: 'fixture-org', bn: null, it: false, jn: false, Nn: false, zt: true, ut: true,
-    De: 'fixture', Ge: {locked: false},
-  });
-  const local = display(true);
-  assert.equal(local.title, 'Local API');
-  assert.equal(local.children.label, 'Model source');
-  assert.equal(local.children.description, 'Models are supplied by your local API.');
-  const account = display(false);
-  assert.equal(account.title, 'Account');
-  for (const label of ['fixture account', 'Manage billing', 'Organization', 'Sign out', 'settings-open-local-work']) {
-    assert.ok(JSON.stringify(account).includes(label), `Missing positive control: ${label}`);
-    assert.ok(!JSON.stringify(local).includes(label), `Unexpected local control: ${label}`);
-  }
+test('official sign-in gate is unchanged in local API mode', () => {
+  assert.ok(index.includes('(t==null?void 0:t.authenticated)===!1){const i=e.pathname+e.search;'));
+  assert.ok(index.includes('if(e.settled)return((t=e.auth)==null?void 0:t.authenticated)===!0&&e.auth.provider==="claude_ai"'));
+  assert.ok(!index.includes('authenticated)===!1&&t.api_mode'));
+  const signedIn = evaluate(between(index, 'function yat(', 'function dK(') + '\nyat', {});
+  assert.equal(signedIn({settled: true, auth: {authenticated: false, api_mode: true}}), false);
+  assert.equal(signedIn({settled: true, auth: {authenticated: true, provider: 'api'}}), false);
+  assert.equal(signedIn({settled: true, auth: {authenticated: true, provider: 'claude_ai'}}), true);
 });
 
-test('actual selector accepts the local catalog and settings dispatches either selected model', () => {
+test('the native model selector is not replaced by a Manager catalog', () => {
   const selector = evaluate(between(index, 'const Sy=e=>', 'function s2(') + '\n$Dt', {});
-  const models = ids.map(id => ({id}));
-  const feed = {model_list_source: 'local_api', default_model_id: ids[0],
-    model_selector: {catalog: {id: 'fixture', models}, state: {model: ids[0]}}};
-  assert.equal(selector({...feed, model_list_source: 'unknown'}), null);
-  const row = between(panel, 'e.jsx(W,{label:"Default model"', ',!S&&e.jsx(W,{label:"Reasoning effort"');
-  const changes = [];
-  for (const id of ids) {
-    const view = selector(feed, id);
-    assert.equal(view.state.model, id);
-    assert.deepEqual(view.catalog.models.map(model => model.id), ids);
-    const bindings = {...componentNames('W X ve Za'), e: jsx, a: models, k: view, S: true, r: id,
-      b: false, h: null, j: null, y: null, se: null, T: false, l: false, i: chosen => changes.push(chosen),
-      ot: {text: 'synthetic reauthentication', signIn: true}};
-    const local = evaluate(row, {...bindings, D: {api_mode: true}});
-    assert.equal(local.description, 'Set as your default for new sessions.');
-    assert.equal(local.control.disabled, false);
-    assert.equal(local.control.model, id);
-    assert.deepEqual(local.control.models.map(model => model.id), ids);
-    local.control.onModel(id);
-    const ordinary = evaluate(row, {...bindings, D: {api_mode: false}});
-    assert.ok(JSON.stringify(ordinary.description).includes('Sign in again'));
-  }
-  assert.deepEqual(changes, ids);
-});
-
-test('API mode protects both model ID forms from an upstream reset', () => {
-  const hook = between(index, 'function n6t(', 'let EA=');
-  for (const id of ids) {
-    const changes = [];
-    const dependencies = [];
-    const props = {allModels: ids.map(id => ({id})), selectedModel: id, subagentModel: id,
-      onSelectModel: next => changes.push(['main', next]), onSelectSubagentModel: next => changes.push(['subagent', next])};
-    let apiMode = true;
-    const effect = evaluate(hook + '\nn6t', {Vw: () => [], Wi: () => ({api_mode: apiMode}),
-      f: {useEffect: (run, deps) => { dependencies.push(deps); run(); }},
-      xIe: () => () => true, pC: new Set([id]), Eu: () => {}, yIe: () => '', JN: () => id});
-    effect(props);
-    assert.deepEqual(changes, []);
-    apiMode = false;
-    effect(props);
-    assert.deepEqual(changes, [['main', null], ['subagent', null]]);
-    assert.ok(dependencies[0].some((value, i) => value === true && dependencies[1][i] === false),
-      'Changing API mode must invalidate the effect');
-  }
-});
-
-test('project menu opens local settings and keeps the ordinary sign-in branch', () => {
-  let apiMode = true;
-  const menu = evaluate(between(project, 'function Vs(', 'function bs(') + '\nVs', {
-    ...componentNames('W Be'), n: jsx, B: componentNames('Root Trigger Popup Header Item'),
-    ft: () => ({api_mode: apiMode, authenticated: false}), Qe: () => ({}), fs: () => {},
-    l: {useState: initial => [initial, () => {}]}, mt: () => ({}),
-  });
-  let opened = 0;
-  const props = {compact: true, onOpenSettings: () => { opened++; }};
-  const [trigger, popup] = menu(props).children;
-  assert.equal(trigger.render['aria-label'], 'Local API settings');
-  assert.equal(popup.children[0].children, 'Local API');
-  assert.equal(popup.children[1].children, 'Settings');
-  popup.children[1].onClick();
-  assert.equal(opened, 1);
-  assert.ok(!JSON.stringify(popup).includes('Sign in'));
-  apiMode = false;
-  assert.ok(JSON.stringify(menu(props)).includes('Sign in with Claude'));
-});
-
-test('published connector asset contains the local-mode markers used by native smoke', () => {
-  const connector = assets['CapabilitiesPage-ihqyxm3v'];
-  for (const marker of ['servingStale', 'Showing cached Claude directory connectors', 'local-connector-directory-note']) {
-    assert.ok(connector.includes(marker), `Missing connector marker: ${marker}`);
-  }
+  assert.equal(selector({model_list_source: 'local_api'}), null);
 });

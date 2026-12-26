@@ -10,9 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// The menu bar tints this silhouette using its alpha channel.
+var trayRibbon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+	<path fill="black" d="M3 11 Q3 10.5 3.5 10 L14.5 3 Q15.5 2.3 16.8 2.7 L28.5 6 L24 12 L16 9.5 L10 13.5 V19 L16 22.5 L24 17.5 L29 21.5 L17.3 29 Q16 29.8 14.7 29 L4 23 Q3 22.5 3 21.5 Z"/>
+</svg>`))
+
 func trayPNG() ([]byte, error) {
 	var buf bytes.Buffer
-	err := png.Encode(&buf, scienceIcon.Image(32, 32, nil))
+	err := png.Encode(&buf, trayRibbon.Image(32, 32, nil))
 	return buf.Bytes(), err
 }
 

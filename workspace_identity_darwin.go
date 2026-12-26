@@ -31,7 +31,7 @@ var (
 
 // Older verified app bundles can be stopped and replaced. New builds carry only the CLI and web resources.
 const firstBundleRevision = 4 // First CLI-only .bundle, still valid for stopping and migration.
-const runtimeRevision = 7
+const runtimeRevision = 8
 const workspaceBundleName = "Claude Science Runtime.bundle"
 const workspaceBundleID = "com.cretu.csmanager.science-runtime"
 
