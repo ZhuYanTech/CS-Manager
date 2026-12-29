@@ -33,3 +33,6 @@ func (w *window) home(c *ui.Context) {
 		w.linuxView(c)
 	}
 }
+
+func (w *window) applyPreferred()        {}
+func (w *window) syncCatalog(modelPrefs) {}

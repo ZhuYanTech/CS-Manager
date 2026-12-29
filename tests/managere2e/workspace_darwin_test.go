@@ -3,7 +3,6 @@ package managere2e
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
 )
 
@@ -39,72 +38,87 @@ func (m *manager) click(selector, label string) {
     `, jsString(selector), jsString(label)))
 }
 
-// Wait for the official account screen after the one-time local link has been
-// consumed. The nonce interstitial itself also has a sign-in control.
-func (m *manager) signedOut(session daemon) {
-	m.t.Helper()
-	m.wait("official account sign-in", 40*time.Second, func() bool {
+func (m *manager) projects(session daemon) {
+	// The page window exists before its initial document is ready. Retry eval
+	// only for this read-only readiness check, never after dispatching input.
+	m.wait("native nonce exchange and Projects rendering", 40*time.Second, func() bool {
 		var ready bool
-		err := m.eval(hitTest+fmt.Sprintf(`
-          if (location.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ||
-              Number(location.port) !== %d || location.pathname !== '/login' ||
-              new URLSearchParams(location.search).has('nonce')) return false;
-          const signIn = [...document.querySelectorAll('button,a')].some(el =>
-            visible(el) && el.innerText.trim() === 'Sign in on the web');
-          return signIn && !findVisible('[data-testid="project-row-link"], [data-testid="composer"]');
+		err := m.eval(fmt.Sprintf(`
+          return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
+            location.protocol === 'http:' && Number(location.port) === %d &&
+            !new URLSearchParams(location.search).has('nonce') &&
+            /Projects/.test(document.body?.innerText ?? '') &&
+            !!document.querySelector('[data-testid="project-row-link"]')?.getClientRects().length;
         `, session.Port), &ready)
 		return err == nil && ready
 	})
 }
 
-// Use the same local session and CSRF header as the product's model settings.
-func (m *manager) checkSignedOutModels() {
-	m.t.Helper()
-	var results []struct {
-		Code   int
-		Denied bool
+func (m *manager) defaultModel() string {
+	var result struct {
+		Default string `json:"default_model_id"`
+		Models  struct{ Anthropic []struct{ ID string } }
 	}
-	m.check(m.eval(`
-      const csrf = document.cookie.split('; ').find(c => c.startsWith('operon_csrf='))?.slice('operon_csrf='.length);
-      if (!csrf) return [];
-      const catalog = await fetch('/api/models', {cache: 'no-store'});
-      const selection = await fetch('/api/models/selection', {method: 'PUT',
-        headers: {'Content-Type': 'application/json', 'X-Operon-Csrf': csrf},
-        body: JSON.stringify({model: `+jsString(modelB)+`, effort: 'low'})});
-      return Promise.all([catalog, selection].map(async r => ({code: r.status,
-        denied: (await r.json()).detail === 'Internal server error'})));
-    `, &results))
-	m.require(len(results) == 2, "missing local browser session")
-	for i, result := range results {
-		if result.Code != 500 || !result.Denied {
-			m.t.Fatalf("signed-out %s returned HTTP %d", []string{"model catalog", "model selection"}[i], result.Code)
+	m.check(m.eval(`return await (await fetch('/api/models', {cache: 'no-store'})).json()`, &result))
+	models := result.Models.Anthropic
+	m.require(len(models) == 2 && ((models[0].ID == modelA && models[1].ID == modelB) ||
+		(models[0].ID == modelB && models[1].ID == modelA)), "WebView did not see both synthetic models")
+	m.require(result.Default == modelA || result.Default == modelB, "unknown workspace default")
+	return result.Default
+}
+
+// Use the original Science model selector on an empty composer. Never
+// insert a prompt or trigger inference; the fixture only serves GET /v1/models.
+func (m *manager) selectNativeModel() {
+	m.require(m.defaultModel() == modelA, "incorrect initial workspace default")
+	m.click(`[data-testid="project-row-link"][aria-label="Open project Example project"]`, "")
+	m.click(`[data-testid="new-session-button"]`, "")
+	for i, suffix := range []string{"A", "B"} {
+		label := "Synthetic GUI test " + suffix
+		if i == 1 {
+			m.waitScript("active composer model menu", activeComposer+`
+              const trigger = composer && findVisible('button[data-testid="model-selector"], [data-testid="model-selector"] button', composer);
+              if (!trigger || trigger.disabled) return false;
+              trigger.click();
+              return true;
+            `)
+			m.click(`[role="menuitemradio"], [role="menuitem"]`, label)
 		}
+		m.waitScript("active composer model "+suffix, activeComposer+`
+          return selection?.textContent.includes(`+jsString(label)+`) === true;
+        `)
+		m.requireCatalogOnly()
+		m.capture(m.page, "native-model-"+suffix)
 	}
 }
 
 func (m *manager) workspace(report map[string]any) {
-	// The launcher fetches the catalog on request, then verifies the chosen
-	// model while building the workspace. A reused build needs neither request.
-	catalog := requestRecord{catalogRoute, "anonymous", ""}
-	want := []requestRecord{catalog, catalog}
+	start := time.Now()
 	session := m.openApp(210 * time.Second)
-	m.signedOut(session)
-	m.checkSignedOutModels()
-	m.capture(m.page, "official-sign-in")
+	m.projects(session)
+	m.t.Logf("first APP launch through status verification and Projects: %v", time.Since(start).Round(time.Millisecond))
+	m.capture(m.page, "projects")
+	m.requireCatalogOnly()
+	m.selectNativeModel()
+	folder := m.grantFolder()
+	m.verifyFolder(folder)
+	before := m.defaultModel()
 	m.stop()
-	m.require(slices.Equal(m.provider.records(), want), "unexpected provider traffic during first signed-out launch")
-
+	m.requireCatalogOnly()
+	start = time.Now()
 	restarted := m.openApp(60 * time.Second)
 	m.require(restarted.StartedAt != session.StartedAt, "Manager did not start a new daemon generation")
-	m.signedOut(restarted)
-	m.checkSignedOutModels()
+	m.projects(restarted)
+	m.t.Logf("APP restart through status verification and Projects: %v", time.Since(start).Round(time.Millisecond))
+	m.verifyFolder(folder)
+	m.require(m.defaultModel() == before, "workspace default model did not survive restart")
 	m.stop()
-	m.require(slices.Equal(m.provider.records(), want), "signed-out restart contacted the provider")
+	m.requireCatalogOnly()
 	m.capture(m.main, "manager")
-	report["official_sign_in"] = "passed"
-	report["signed_out_restart"] = "passed"
-	report["provider_catalog_requests_during_setup"] = len(want)
-	report["signed_out_workspace_provider_requests"] = 0
-	report["stop"] = "passed"
-
+	report["provider_catalog_requests"] = len(m.provider.records())
+	report["inference_requests"] = 0
+	for _, key := range []string{"projects", "first_launch_catalog_only", "native_model_selection",
+		"folder_confirmation", "folder_restart", "stop", "restart", "model_persistence"} {
+		report[key] = "passed"
+	}
 }

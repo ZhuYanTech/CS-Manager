@@ -5,51 +5,176 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
+// The catalog tests intentionally never press a launch button. The isolated
+// workspace tests also require the selected mode in the same accessibility
+// tree as the launch control before authorizing any action.
+func (nodes tree) checked(label string) bool {
+	return slices.Contains(nodes.label(label).States, "checked")
+}
+
+var durationMS = regexp.MustCompile(`[0-9]+\s*ms\b`)
+
+func (nodes tree) reportsLatency() bool {
+	return slices.ContainsFunc(nodes, func(n node) bool { return durationMS.MatchString(n.Label) })
+}
+
+func (m *manager) customHome() {
+	m.t.Helper()
+	m.pressLabel("返回首页")
+	m.until("custom launcher", func(nodes tree) bool {
+		return nodes.enabled("settings").ID != "" && nodes.checked("自定义模式")
+	})
+}
+
+func (m *manager) localSettings() {
+	m.t.Helper()
+	m.press("settings")
+	m.pressLabel("本机服务")
+	m.field("workspace-endpoint")
+}
+
+func (m *manager) checkNoChat() {
+	m.t.Helper()
+	for _, n := range m.nodes() {
+		key, _ := n.Key.(string)
+		m.require(!strings.HasPrefix(key, "desk-") && key != "open-desk" && key != "use-subscription" && key != "use-gateway" && key != "use-api", "unexpected chat control")
+		m.require(n.Label != "发送" && n.Label != "打开工作区" && n.Label != "新对话", "unexpected conversation action")
+	}
+}
+
+func (m *manager) checkLauncher() {
+	m.t.Helper()
+	m.checkNoChat()
+	nodes := m.nodes()
+	for _, label := range []string{"原生模式", "自定义模式"} {
+		m.require(nodes.label(label).Bounds.Height > 0, "missing launcher mode: "+label)
+	}
+	for _, label := range []string{"API Key", "Base URL", "获取模型", "选择应用…", "检查版本", "管理器更新"} {
+		m.require(nodes.label(label).ID == "", "settings exposed on launcher: "+label)
+	}
+}
+
+func (m *manager) customAPICatalog() {
+	m.t.Helper()
+	// Keep the API editor's unpaginated endpoint separate from the older
+	// workspace catalog, whose request sequence is checked below.
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) != 1 || r.Method != "GET" || r.RequestURI != "/v1/models" ||
+			r.Header.Get("Authorization") != "" || r.Header.Get("X-Api-Key") != "" {
+			m.t.Error("unexpected custom API request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"fixture-model"}]}`)
+	}))
+	defer server.Close()
+	m.act(m.field("endpoint"), "setValue", server.URL+"/v1")
+	m.press("fetch")
+	m.until("custom API catalog and latency", func(nodes tree) bool {
+		return nodes.mentions("1 个模型") && nodes.reportsLatency() && nodes.enabled("save").ID != ""
+	})
+	m.require(calls.Load() == 1, "expected a single custom API catalog request")
+	m.checkNoChat()
+	m.capture(m.main, "manager-library")
+}
+
 func (m *manager) launcher(inspect, compact bool) map[string]any {
-	m.field("workspace-source")
+	m.until("native launcher", func(nodes tree) bool {
+		return nodes.enabled("settings").ID != "" && nodes.checked("原生模式") && !slices.Contains(nodes.label("自定义模式").States, "disabled")
+	})
 	bounds := m.window("content").Bounds
 	if compact {
 		m.require(bounds.Width == 690 && bounds.Height == 480, "unexpected minimum window size")
 	}
-	m.until("release check", func(nodes tree) bool { return !nodes.mentions("正在检查更新…") })
-	m.capture(m.main, "manager-official")
-	nodes := m.nodes()
-	for _, label := range []string{"API Key", "模型配置", "服务地址", "本机连接诊断"} {
-		m.require(nodes.label(label).ID == "", "model information leaked into original mode")
-	}
-	for _, label := range []string{"检查管理器更新", "检查版本", "选择应用…", "模型管理"} {
-		m.require(nodes.label(label).Bounds.Height > 0, "missing launcher control: "+label)
-	}
+	m.checkLauncher()
 	if inspect {
-		m.require((nodes.label("启动 APP").ID != "" || nodes.label("APP 运行中").ID != "") &&
-			(nodes.label("启动网页端").ID != "" || nodes.label("打开网页端").ID != ""), "installed build not ready")
+		m.until("installed launcher", func(nodes tree) bool {
+			return (nodes.label("启动 APP").ID != "" || nodes.label("APP 运行中").ID != "") &&
+				(nodes.label("启动网页端").ID != "" || nodes.label("打开网页端").ID != "")
+		})
 	} else {
-		m.require(nodes.enabled("install").ID != "" && nodes.enabled("workspace-window").ID == "" &&
-			nodes.enabled("workspace-browser").ID == "", "missing installation not guided")
+		nodes := m.nodes()
+		m.require(nodes.enabled("workspace-window").ID == "" && nodes.enabled("workspace-browser").ID == "", "launch enabled without an installed bundle")
 	}
-	m.pressLabel("自定义模型")
-	m.pressLabel("模型管理")
-	m.field("endpoint")
+	m.capture(m.main, "manager-official")
+	m.pressLabel("自定义模式")
+	m.until("mode switch", func(nodes tree) bool { return nodes.checked("自定义模式") })
+	m.checkLauncher()
+	m.capture(m.main, "manager-custom")
+	m.press("settings")
+	m.until("settings open on model configuration", func(nodes tree) bool {
+		return nodes.label("返回首页").ID != "" && nodes.label("模型配置").ID != "" && nodes.label("ChatGPT").ID != ""
+	})
+	nodes := m.nodes()
+	for _, label := range []string{"本机服务", "安装管理", "管理器更新", "模型库", "Magpie"} {
+		m.require(nodes.label(label).ID != "", "missing settings entry: "+label)
+	}
+	// The read-only account fixture can finish before or after settings open.
+	if !nodes.checked("ChatGPT") {
+		m.pressLabel("ChatGPT")
+	}
+	m.field("subscription-test")
+	m.checkNoChat()
 	nodes = m.nodes()
-	m.require(nodes.label("本机连接诊断").ID == "" && nodes.label("发送").ID == "", "unexpected test chat")
-	m.capture(m.main, "manager-library")
-	m.pressLabel("Claude Science")
+	m.require(nodes.mentions("Pro") && nodes.label("ChatGPT Pro").ID == "", "account plan mixed with source")
+	m.press("subscription-test")
+	m.until("read-only subscription latency", func(nodes tree) bool {
+		return nodes.enabled("subscription-test").ID != "" && nodes.reportsLatency() && nodes.mentions("1 个模型")
+	})
+	m.capture(m.main, "manager-subscription")
+	m.pressLabel("Magpie")
+	m.field("gateway-url")
+	m.until("gateway catalog", func(nodes tree) bool { return nodes.mentions("12 个模型") && nodes.reportsLatency() })
+	m.checkNoChat()
+	m.capture(m.main, "manager-magpie")
+	m.pressLabel("模型库")
+	m.customAPICatalog()
+	m.pressLabel("安装管理")
+	m.field("workspace-source")
+	m.field("check")
+	m.until("release check", func(nodes tree) bool { return !nodes.mentions("正在检查更新…") })
+	if !inspect {
+		m.require(m.nodes().enabled("install").ID != "", "missing install action in installation settings")
+	}
+	m.capture(m.main, "manager-installation")
+	m.pressLabel("本机服务")
 	endpoint := m.field("workspace-endpoint")
+	m.checkNoChat()
 	m.capture(m.main, "manager-local-setup")
 	m.act(endpoint, "setValue", m.provider.URL)
 	m.press("workspace-catalog")
 	m.require(m.field("workspace-model").Value == modelA, "wrong default model")
+	m.require(m.nodes().reportsLatency(), "missing local service latency")
 	m.capture(m.main, "manager-models")
-	m.require(slices.Equal(m.provider.records(), []requestRecord{{catalogRoute, "anonymous", ""}}), "catalog discovery sent an unexpected request")
-	return map[string]any{"native_ui": "passed", "window_size": []float64{bounds.Width, bounds.Height},
-		"expanded_launcher": "passed", "model_library_navigation": "passed", "catalog": "passed"}
+	m.require(slices.Equal(m.provider.records(), []requestRecord{{catalogRoute, "anonymous"}}), "catalog discovery sent an unexpected request")
+	m.customHome()
+	m.checkLauncher()
+	if !inspect {
+		// Configuring a model cannot substitute a different app for Science.
+		nodes := m.nodes()
+		m.require(nodes.enabled("install").ID != "" && nodes.enabled("workspace-window").ID == "" &&
+			nodes.enabled("workspace-browser").ID == "", "configured custom mode lost its installation requirement")
+	}
+	m.capture(m.main, "manager-configured")
+	return map[string]any{
+		"native_ui": "passed", "window_size": []float64{bounds.Width, bounds.Height},
+		"minimal_launcher": "passed", "settings_navigation": "passed",
+		"subscription_latency": "passed", "magpie_catalog": "passed", "custom_api_catalog": "passed",
+		"model_library_navigation": "passed", "catalog": "passed",
+	}
 }
 
 func (m *manager) selectSecondModel() {
@@ -72,6 +197,8 @@ func (m *manager) enterKey(value string) {
 }
 
 func (m *manager) catalog(report map[string]any) {
+	m.localSettings()
+	m.require(m.field("workspace-model").Value == modelA, "settings navigation lost selected model")
 	m.selectSecondModel()
 	m.require(len(m.provider.records()) == 1, "model selection sent a provider request")
 	m.capture(m.main, "manager-selection")
@@ -92,7 +219,12 @@ func (m *manager) catalog(report map[string]any) {
 		m.field("workspace-model")
 		rows := m.provider.records()
 		m.require(rows[len(rows)-1].auth == mode, "wrong auth mode")
-		m.require(m.nodes().enabled("workspace-window").ID == "", "key would be dropped during launch")
+		m.customHome()
+		nodes := m.nodes()
+		installed := nodes.enabled("install").ID == ""
+		m.require((nodes.enabled("workspace-window").ID != "") == installed && (nodes.enabled("workspace-browser").ID != "") == installed, "keyed model launch must require a verified installation")
+		m.localSettings()
+		m.field("workspace-model")
 		m.selectSecondModel()
 		m.capture(m.main, "manager-"+mode)
 	}
@@ -104,10 +236,21 @@ func (m *manager) catalog(report map[string]any) {
 	var want []requestRecord
 	var requests [][2]string
 	for _, mode := range auth {
-		want = append(want, requestRecord{catalogRoute, mode, ""})
+		want = append(want, requestRecord{catalogRoute, mode})
 		requests = append(requests, [2]string{"GET", "/v1/models?limit=100"})
 	}
 	m.require(slices.Equal(m.provider.records(), want), "unexpected catalog requests or auth sequence")
+	m.checkKeyNotPersisted()
+	report["catalog_selection_only_get"] = "passed"
+	report["masked_input"] = "passed"
+	report["key_reset"] = "passed"
+	report["authorization_sequence"] = auth
+	report["provider_requests"] = requests
+}
+
+func (m *manager) checkKeyNotPersisted() {
+	m.t.Helper()
+	m.require(m.provider.secret != "", "missing fixture key")
 	m.check(filepath.WalkDir(m.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -121,20 +264,15 @@ func (m *manager) catalog(report map[string]any) {
 		}
 		return err
 	}))
-	report["catalog_selection_only_get"] = "passed"
-	report["masked_input"] = "passed"
-	report["key_reset"] = "passed"
-	report["authorization_sequence"] = auth
-	report["provider_requests"] = requests
 }
 
-// Check the custom-mode field in the same tree as the launch action, so a
+// Check the custom-mode radio in the same tree as the launch action, so a
 // navigation regression cannot accidentally open the user's official app.
 func (m *manager) launchEntry(key string) node {
 	var entry node
 	m.until(key, func(nodes tree) bool {
 		entry = nodes.enabled(key)
-		return entry.ID != "" && nodes.enabled("workspace-endpoint").ID != ""
+		return entry.ID != "" && nodes.checked("自定义模式") && !nodes.checked("原生模式")
 	})
 	return entry
 }
@@ -191,10 +329,10 @@ func (m *manager) openWeb(count int) daemon {
 	return live
 }
 
-func (m *manager) catalogOnlySince(offset int) {
+func (m *manager) requireCatalogOnly() {
 	m.t.Helper()
-	for _, row := range m.provider.records()[offset:] {
-		m.require(row == (requestRecord{catalogRoute, "anonymous", ""}), "unexpected automatic provider request")
+	for _, row := range m.provider.records() {
+		m.require(row == (requestRecord{catalogRoute, "anonymous"}), "unexpected automatic provider request")
 	}
 }
 
@@ -239,27 +377,39 @@ func (m *manager) entries(report map[string]any) {
 	m.require(m.openWeb(2) == session, "reopening web restarted the daemon")
 	session = m.migrateRunningWorkspace(session)
 	m.require(m.openApp(210*time.Second) == session, "APP did not share the running daemon")
+	m.projects(session)
+	m.require(m.defaultModel() == modelA, "APP lost the configured model after the web launch")
+	m.capture(m.page, "shared-projects")
 	m.until("independent APP state", func(nodes tree) bool {
 		return nodes.enabled("workspace-window").Label == "返回 APP" && nodes.enabled("workspace-browser").Label == "打开网页端"
 	})
 	m.capture(m.main, "app-open")
 	m.require(m.openWeb(4) == session, "APP and web did not share the daemon")
-	m.press("workspace-window")
+	m.act(m.launchEntry("workspace-window"), "press", "")
 	m.require(m.window("page").ID == m.page && m.control("status") == session, "returning to APP replaced the window or daemon")
 	const draft = "http://localhost:3426"
+	m.localSettings()
 	m.act(m.field("workspace-endpoint"), "setValue", draft)
+	m.until("draft entered", func(nodes tree) bool {
+		return nodes.enabled("workspace-endpoint").Value == draft && nodes.label("取消更改").ID != ""
+	})
+	m.customHome()
 	m.require(m.openWeb(5) == session, "pending edit changed running workspace")
+	m.localSettings()
 	m.require(m.field("workspace-endpoint").Value == draft, "web access discarded draft")
 	m.pressLabel("取消更改")
+	m.customHome()
 	m.stop()
 	m.launchEntry("workspace-window")
 	m.launchEntry("workspace-browser")
 	m.capture(m.main, "stopped")
-	m.catalogOnlySince(0)
+	m.requireCatalogOnly()
 	report["isolated_native_app_window"] = "passed"
 	report["runtime_revision_migration"] = "passed"
 	report["fresh_browser_handoffs"] = 5
 	report["same_daemon"] = "passed"
+	report["projects"] = "passed"
+	report["inference_requests"] = 0
 	report["model_draft_preserved"] = "passed"
 	report["stop"] = "passed"
 }

@@ -34,12 +34,13 @@ func TestRewrite(t *testing.T) {
 
 func TestCompactEntry(t *testing.T) {
 	const message = `"Not signed in, or your session has expired. Please sign out and sign in again."`
+	const functions = `async function Vln(e,t){` + message + `}function tyt(){}async function _$i(e,t){}async function y$i(e,t){}`
 	const helper = "enc=`def _operon_unpack(): pass`"
-	entry, err := compactEntry(message + helper)
-	if err != nil || !strings.HasPrefix(entry, message) || !strings.Contains(entry, `inflateSync`) {
+	entry, err := compactEntry(message + functions + helper)
+	if err != nil || !strings.HasPrefix(entry, message) || strings.Count(entry, `"Model settings unavailable"`) != 1 {
 		t.Fatal(entry, err)
 	}
-	for _, source := range []string{message, helper + helper, "enc=`def _operon_unpack${code}`"} {
+	for _, source := range []string{functions, helper, functions + helper + helper, functions + "enc=`def _operon_unpack${code}`", strings.Replace(functions, message, message+message, 1) + helper} {
 		if _, err := compactEntry(source); err == nil {
 			t.Errorf("accepted ambiguous or missing source in %s", source)
 		}

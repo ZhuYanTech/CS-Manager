@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"strings"
 
@@ -64,17 +65,32 @@ func detailRow(c *ui.Context, label, value string, action func()) {
 func (w *window) checkManager() {
 	w.job(&w.managerTask, reading, "正在查询 npm…", func() (func(), error) {
 		v, err := npmVersion(context.Background())
-		return func() { w.setManagerVersion(v) }, err
+		if err != nil {
+			return w.managerCheckError(err)
+		}
+		installed, err := npmInstalledVersion(context.Background())
+		if err != nil {
+			return w.managerCheckError(err)
+		}
+		return func() { w.npmInstalled = installed; w.setManagerVersion(v) }, nil
 	})
+}
+
+func (w *window) managerCheckError(err error) (func(), error) {
+	if errors.Is(err, errNPMUnpublished) {
+		return func() { w.setManagerVersion(""); w.npmStatus = err.Error() }, nil
+	}
+	return func() { w.setManagerVersion("") }, err
 }
 
 func (w *window) setManagerVersion(v string) {
 	w.npmLatest, w.npmStatus, w.npmAvailable = v, "", false
 	if v != "" {
 		cmp, err := compareVersions(v, strings.TrimSpace(buildVersion))
+		installed, installedErr := compareVersions(w.npmInstalled, v)
 		switch {
-		case v == w.npmInstalled:
-			w.npmStatus = "已安装 " + v + "。请退出管理器，再通过 cs-manager 启动新版。"
+		case cmp > 0 && installedErr == nil && installed >= 0:
+			w.npmStatus = "全局包已安装 " + w.npmInstalled + "。请退出管理器，再通过 cs-manager 启动新版。"
 		case err != nil:
 			w.npmStatus = "无法比较当前版本与 npm 版本 " + v
 		case cmp > 0:
@@ -111,7 +127,7 @@ func (w *window) about(c *ui.Context) {
 			v := w.npmLatest
 			w.job(a, changing, "正在更新 npm 包…", func() (func(), error) {
 				if err := upgradeManager(context.Background(), v); err != nil {
-					return nil, err
+					return w.managerCheckError(err)
 				}
 				return func() {
 					w.npmInstalled = v

@@ -167,6 +167,10 @@ func (m *manager) removeRoot(original os.FileInfo) {
 
 func (m *manager) launch(mode string, inspect bool) {
 	source := os.Getenv("CS_MANAGER_E2E_SOURCE")
+	if mode == "install" {
+		m.require(!inspect, "offline installation cannot inspect host applications")
+		source = filepath.Join(m.root, "uninstalled", "Claude Science.app")
+	}
 	if source == "" {
 		source = "/Applications/Claude Science.app"
 	} else if !filepath.IsAbs(source) {
@@ -190,6 +194,9 @@ func (m *manager) launch(mode string, inspect bool) {
 	}
 	if inspect {
 		m.app.Env = append(m.app.Env, "CS_MANAGER_E2E_INSPECT_INSTALLED=1")
+	}
+	if mode == "install" {
+		m.app.Env = append(m.app.Env, "CS_MANAGER_E2E_INSTALL=1")
 	}
 	if mode == "entries" {
 		m.app.Env = append(m.app.Env, "CS_MANAGER_E2E_ENTRIES=1")
@@ -235,8 +242,8 @@ func TestManagerE2E(t *testing.T) {
 	mode := os.Getenv("CS_MANAGER_E2E")
 	switch mode {
 	case "":
-		t.Skip("set CS_MANAGER_E2E=full, entries, catalog, compact or download to run the isolated macOS app")
-	case "full", "entries", "catalog", "compact", "download":
+		t.Skip("set CS_MANAGER_E2E=full, entries, catalog, compact, install or download to run the isolated macOS app")
+	case "full", "entries", "catalog", "compact", "install", "download":
 	default:
 		t.Fatal("unknown CS_MANAGER_E2E mode")
 	}
@@ -245,8 +252,11 @@ func TestManagerE2E(t *testing.T) {
 	ctx, cancel := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
 	t.Cleanup(cancel)
 	catalog := mode == "catalog" || mode == "compact"
-	inspect := !catalog || os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") == "1"
-	m := &manager{t: t, ctx: ctx, provider: startProvider(t, catalog), done: make(chan struct{})}
+	inspect := mode == "full" || mode == "entries" || os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") == "1"
+	m := &manager{t: t, ctx: ctx, provider: &provider{}, done: make(chan struct{})}
+	if mode != "install" {
+		m.provider = startProvider(t, catalog)
+	}
 	repo, err := filepath.Abs("../..")
 	m.check(err)
 	m.repo, err = filepath.EvalSymlinks(repo)
@@ -267,6 +277,10 @@ func TestManagerE2E(t *testing.T) {
 		m.testDownloads()
 		return
 	}
+	if mode == "install" {
+		m.writeReport(m.testOfflineInstall())
+		return
+	}
 	m.launch(mode, inspect)
 	report := m.launcher(inspect, mode == "compact")
 	switch mode {
@@ -277,10 +291,15 @@ func TestManagerE2E(t *testing.T) {
 	default:
 		m.catalog(report)
 	}
+	m.writeReport(report)
+}
+
+func (m *manager) writeReport(report map[string]any) {
+	m.t.Helper()
 	data, err := json.MarshalIndent(report, "", "  ")
 	m.check(err)
 	if m.evidence != "" {
 		m.check(os.WriteFile(filepath.Join(m.evidence, "validation.json"), append(data, '\n'), 0600))
 	}
-	t.Logf("%s", data)
+	m.t.Logf("%s", data)
 }

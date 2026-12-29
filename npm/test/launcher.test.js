@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const execute = require('node:util').promisify(execFile);
@@ -10,7 +11,7 @@ const pkg = path.resolve(__dirname, '..');
 test('packed global launcher extracts atomically, verifies reuse and routes updates', async (t) => {
   const work = fs.mkdtempSync(path.join(pkg, '.test-'));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
-  const env = { ...process.env, HOME: work, npm_config_prefix: path.join(work, 'prefix'), npm_config_cache: path.join(work, 'npm-cache') };
+  const env = { ...process.env, HOME: work, npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_prefix: path.join(work, 'prefix'), npm_config_cache: path.join(work, 'npm-cache') };
   const options = { cwd: pkg, env, encoding: 'utf8' };
   const [packed] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', work], options));
   assert.deepEqual(packed.files.map(f => f.path).filter(name => name.startsWith('assets/')).sort(), [
@@ -21,17 +22,51 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
   const launches = await Promise.all(Array.from({ length: 4 }, () => execute(bin, ['--version'], options)));
   for (const launch of launches) assert.equal(launch.stdout.trim(), version);
   const cache = path.join(work, 'Library/Caches/com.cretu.cs-manager.npm');
-  assert.deepEqual(fs.readdirSync(cache), [version]);
+  const modules = execFileSync('npm', ['root', '--global'], options).trim();
+  const installed = path.join(modules, '@cretu/cs-manager');
+  const zip = path.join(installed, 'assets/CS-Manager-darwin-arm64.zip');
+  const archive = fs.readFileSync(zip);
+  const cacheKey = data => version + '-' + createHash('sha256').update(data).digest('hex');
+  assert.deepEqual(fs.readdirSync(cache), [cacheKey(archive)]);
   assert.equal(fs.statSync(cache).mode & 0o777, 0o700);
-  const app = path.join(cache, version, 'CS Manager.app');
+  const app = path.join(cache, cacheKey(archive), 'CS Manager.app');
   assert.equal(execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path.join(app, 'Contents/Info.plist')], options).trim(), version);
 
-  // Only simulate the registry-changing command. Ask the real npm for its global root.
-  const modules = execFileSync('npm', ['root', '--global'], options).trim();
-  fs.writeFileSync(path.join(work, 'npm'), '#!/bin/sh\nif [ "$1" = root ]; then printf "%s\\n" "$GLOBAL_MODULES"; else printf "%s\\n" "$CS_MANAGER_NPM_MANAGED" "$@"; fi\n', { mode: 0o755 });
-  const isolated = { ...options, env: { ...env, PATH: `${work}:${env.PATH}`, GLOBAL_MODULES: modules, CS_MANAGER_NPM_MANAGED: '1' } };
-  assert.deepEqual(execFileSync(bin, ['update'], isolated).trim().split('\n'), ['1', 'install', '--global', '@cretu/cs-manager@latest']);
-  await assert.rejects(execute(path.join(pkg, 'bin/cs-manager.js'), ['update'], isolated), /requires a global npm installation/);
+  // Preserve the package version while changing the zip comment. A corrupt
+  // cache for the old build must never be used for the replacement archive.
   fs.appendFileSync(path.join(app, 'Contents/Info.plist'), '\n');
   await assert.rejects(execute(bin, ['--version'], options), error => error.code !== 0 && !error.stdout.trim());
+  assert.equal(archive.readUInt32LE(archive.length - 22), 0x06054b50);
+  const repacked = Buffer.concat([archive, Buffer.from('repacked')]);
+  repacked.writeUInt16LE(8, archive.length - 2);
+  fs.writeFileSync(zip, repacked);
+  assert.equal(execFileSync(bin, ['--version'], options).trim(), version);
+  assert.deepEqual(fs.readdirSync(cache).sort(), [cacheKey(archive), cacheKey(repacked)].sort());
+
+  // All registry queries and installations below run against the fake CLI.
+  const log = path.join(work, 'calls');
+  fs.writeFileSync(path.join(work, 'npm'), `#!/bin/sh
+case "$1" in
+  root) printf '%s\n' "$GLOBAL_MODULES";;
+  view)
+    if [ "$RELEASE" = E404 ]; then echo 'npm error code E404' >&2; exit 1; fi
+    printf '"%s"\n' "$RELEASE";;
+  install)
+    printf '%s\n' "$CS_MANAGER_NPM_MANAGED" "$@" > "$LOG"
+    printf '{"name":"@cretu/cs-manager","version":"%s"}\n' "$RELEASE" > "$GLOBAL_MODULES/@cretu/cs-manager/package.json";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  const isolated = release => ({ ...options, env: { ...env, PATH: `${work}:${env.PATH}`, GLOBAL_MODULES: modules, CS_MANAGER_NPM_MANAGED: '1', RELEASE: release, LOG: log } });
+  await assert.rejects(execute(path.join(pkg, 'bin/cs-manager.js'), ['update'], isolated('999.0.0')), /requires a global npm installation/);
+  await assert.rejects(execute(bin, ['self-update'], isolated('E404')), /npm 尚未提供此包/);
+  await assert.rejects(execute(bin, ['update'], isolated('x.y.z')), /无法确认/);
+  for (const release of ['0.0.1', version]) {
+    assert.match(execFileSync(bin, ['update'], isolated(release)), /同版本或更高版本/);
+  }
+  assert.equal(fs.existsSync(log), false);
+  assert.match(execFileSync(bin, ['self-update'], isolated('999.0.0')), /已安装 CS Manager 999.0.0/);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [
+    '1', 'install', '--global', '--ignore-scripts', '--registry=https://registry.npmjs.org', '@cretu/cs-manager@999.0.0'
+  ]);
 });

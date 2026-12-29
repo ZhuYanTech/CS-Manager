@@ -22,7 +22,7 @@ func (k *sessionKey) clear() {
 
 func (k *sessionKey) field(c *ui.Context, name string, busy bool) ui.Element {
 	return ui.TextInput(c.Key(name+"-"+strconv.Itoa(k.revision)), &k.Value).
-		Password().Label("API Key").Placeholder("可选，仅限本次使用").
+		Password().Label("API Key").Placeholder("无需认证时留空").
 		OnPaste(func(s string) bool { return strings.ContainsAny(s, "\r\n") }).
 		Grow(1).MinWidth(0).Disabled(busy)
 }

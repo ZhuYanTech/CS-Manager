@@ -57,16 +57,22 @@ func (w *window) pickOfficialApp() {
 }
 
 func (w *window) modelLaunchAction(c *ui.Context, p modelPrefs) {
-	if p.Protocol != localmodel.Anthropic {
+	if w.workspace.Running {
 		return
 	}
 	base, err := workspaceOrigin(p.Base)
-	if err != nil {
+	if err != nil || p.Protocol != localmodel.Anthropic || w.sessionKeys[p].Value != "" {
+		toolButton(c, desktopIcon, "用于自定义模式").Disabled(w.homeTask.busy() || w.modelTask.busy()).OnClick(func() {
+			w.setMode(localWorkspaceMode)
+			w.page = homePage
+			w.activateModel(p)
+		})
 		return
 	}
-	toolButton(c, desktopIcon, "用于自定义启动").Disabled(w.homeTask.busy() || w.modelTask.busy()).OnClick(func() {
+	toolButton(c, desktopIcon, "用于自定义模式").Disabled(w.homeTask.busy() || w.modelTask.busy()).OnClick(func() {
 		w.page = homePage
 		w.setMode(localWorkspaceMode)
+		w.activeChoice = modelPrefs{}
 		authenticated := w.modelKey.Value != ""
 		w.modelKey.clear()
 		if authenticated || w.draft.Base != base || !w.hasCatalog() || !slices.Contains(w.catalogModels, p.Model) {
@@ -83,6 +89,8 @@ func (w *window) refreshCatalog() { w.fetchWorkspaceModels("") }
 
 func (w *window) fetchWorkspaceModels(requested string) {
 	w.useCustomModel()
+	w.catalogElapsed = 0
+	w.catalogBase, w.catalogModels = "", nil
 	p, key := w.draft, w.modelKey.APIKey
 	p.Base = strings.TrimSpace(p.Base)
 	w.job(&w.homeTask, reading, "正在获取模型目录…", func() (func(), error) {
@@ -92,20 +100,25 @@ func (w *window) fetchWorkspaceModels(requested string) {
 		if local, err := workspaceOrigin(base); err == nil {
 			base = local
 		}
+		start := time.Now()
 		ids, err := key.CustomCatalog(ctx, base)
+		elapsed := time.Since(start)
 		if err != nil {
 			return func() { w.catalogModels, w.catalogBase, w.draft.Model = nil, "", "" }, err
 		}
 		if requested != "" {
 			if !slices.Contains(ids, requested) {
-				return func() { w.catalogModels, w.catalogBase = ids, base }, errors.New("目录中没有这个模型，请重新选择。")
+				return func() {
+					w.catalogElapsed = elapsed
+					w.catalogModels, w.catalogBase = ids, base
+				}, errors.New("目录中没有这个模型，请重新选择。")
 			}
 			p.Model = requested
 		} else if !slices.Contains(ids, p.Model) {
 			p.Model = ids[0]
 		}
 		p.Base = base
-		return func() { w.draft, w.catalogModels, w.catalogBase = p, ids, base }, nil
+		return func() { w.catalogElapsed = elapsed; w.draft, w.catalogModels, w.catalogBase = p, ids, base }, nil
 	})
 }
 
@@ -127,6 +140,10 @@ func (w *window) stopLocalWorkspace() {
 		return func() {
 			w.workspace = state
 			if stopErr == nil {
+				w.closeModelBridge()
+				if w.draft == w.saved {
+					w.applyPreferred()
+				}
 				w.closeWorkspaceWindow(localWorkspace)
 				w.homeTask.notice = "后台已停止。"
 			}
@@ -134,8 +151,52 @@ func (w *window) stopLocalWorkspace() {
 	})
 }
 
+func (w *window) customLaunchBlock() string {
+	p, state := w.draft, w.workspace
+	if state.Unknown {
+		return "无法确认后台状态，请刷新"
+	}
+	if state.Running {
+		if !state.Configured || p != w.saved {
+			return "请先停止后台，再更改启动配置"
+		}
+		if _, resume := w.resumeSubscription(); w.saved.Provider != "" && w.bridge == nil && !resume {
+			if w.subscription != nil && w.subscription.task.busy() {
+				return "正在检查模型连接…"
+			}
+			return "请停止后台，再启动以重新连接模型"
+		}
+		return ""
+	}
+	if choice := w.activeChoice; choice.Model != "" {
+		if choice.Protocol == chatGPTProtocol && w.subscription != nil && w.subscription.task.busy() {
+			return "正在读取 ChatGPT 模型目录…"
+		}
+		if choice.Protocol == chatGPTProtocol && w.checkLatency(choice) == 0 {
+			return "请在设置中检查 ChatGPT 连接并选择可用模型"
+		}
+		if _, err := choice.normalized(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if p.Provider != "" || strings.TrimSpace(p.Base) == "" {
+		return "请在设置中选择模型"
+	}
+	if _, err := localmodel.ProviderBaseURL(p.Base); err != nil {
+		return err.Error()
+	}
+	fromCatalog := w.hasCatalog() && slices.Contains(w.catalogModels, p.Model)
+	fromSaved := p.Base == w.saved.Base && p.Model == w.saved.Model && w.modelKey.Value == ""
+	if p.Model == "" || (!fromCatalog && !fromSaved) {
+		return "请在设置中获取并选择模型"
+	}
+	return ""
+}
+
 func (w *window) canVisitWorkspace() bool {
-	return w.workspace.Running && w.workspace.Configured && !w.workspace.Unknown && w.buildBlock() == ""
+	_, resume := w.resumeSubscription()
+	return w.workspace.Running && w.workspace.Configured && !w.workspace.Unknown && w.buildBlock() == "" && (w.saved.Provider == "" || w.bridge != nil || resume)
 }
 
 func (w *window) doLocalWorkspace(browser bool) {
@@ -152,7 +213,7 @@ func (w *window) doLocalWorkspace(browser bool) {
 		w.homeTask.notice = reason
 		return
 	}
-	opening := "打开工作区窗口"
+	opening := "打开自定义模式窗口"
 	if browser {
 		opening = "打开系统默认浏览器"
 	}
@@ -160,30 +221,63 @@ func (w *window) doLocalWorkspace(browser bool) {
 	// replace the saved settings or affect a browser visit.
 	if visit {
 		saved := w.saved
-		w.launchJob(browser, 2, "连接已运行的工作区", func(report launchReport) (func(), error) {
+		route, resume := w.resumeSubscription()
+		w.launchJob(browser, 2, "连接本机服务", func(report launchReport) (func(), error) {
 			ctx := context.Background()
 			target, err := runningWorkspaceLink(ctx, saved)
 			if err != nil {
 				state, _ := inspectWorkspace(ctx, saved)
 				return func() { w.workspace = state }, err
 			}
+			var bridge *modelBridge
+			if resume {
+				_, bridge, err = route.prepare(ctx, saved.Source)
+				if err != nil {
+					return nil, err
+				}
+			}
 			report(2, opening)
 			if browser {
-				return nil, openMacWeb(target)
+				err = openMacWeb(target)
 			}
-			return func() { w.openWorkspaceWindow(target, localWorkspace) }, nil
+			return func() {
+				if resume {
+					w.bridge = bridge
+					w.activeChoice = route.choice
+				}
+				if !browser {
+					w.openWorkspaceWindow(target, localWorkspace)
+				}
+			}, err
 		})
 		return
 	}
-	p, saved, selected := w.draft, w.saved, w.path
-	base, err := workspaceOrigin(p.Base)
-	if err != nil {
-		w.homeTask.notice = err.Error()
-		return
-	}
-	p.Base = base
-	w.launchJob(browser, 3, "校验应用和工作区", func(report launchReport) (func(), error) {
+	w.closeModelBridge()
+	route, saved, selected, source := w.customRoute(), w.saved, w.path, w.draft.Source
+	w.launchJob(browser, 3, "校验应用和设置", func(report launchReport) (func(), error) {
 		ctx := context.Background()
+		started := time.Now()
+		p, bridge, err := route.prepare(ctx, source)
+		elapsed := time.Since(started)
+		if err != nil {
+			return func() {
+				if route.manual {
+					w.catalogBase, w.catalogModels, w.catalogElapsed = "", nil, 0
+				} else {
+					delete(w.checked, route.choice)
+					if route.choice.Protocol == magpieProtocol {
+						w.gateway.ids, w.gateway.elapsed = nil, 0
+					}
+					w.syncCatalog(route.choice)
+				}
+			}, err
+		}
+		keep := false
+		defer func() {
+			if !keep && bridge != nil {
+				bridge.server.Close()
+			}
+		}()
 		app, layout, err := prepareWorkspace(ctx, selected, p, func(detail string) { report(1, detail) })
 		if err != nil {
 			state, _ := inspectWorkspace(ctx, saved)
@@ -201,8 +295,15 @@ func (w *window) doLocalWorkspace(browser bool) {
 				launchErr = openMacWeb(target)
 			}
 		}
+		keep = state.Running
 		return func() {
+			if keep {
+				w.bridge = bridge
+			}
 			w.draft, w.saved, w.workspace = p, p, state
+			if bridge != nil && !route.manual && route.choice.Protocol != magpieProtocol && route.choice.Protocol != chatGPTProtocol {
+				w.recordCheck(route.choice, elapsed)
+			}
 			if launchErr == nil && !browser {
 				w.openWorkspaceWindow(target, localWorkspace)
 			}
@@ -211,11 +312,14 @@ func (w *window) doLocalWorkspace(browser bool) {
 }
 
 func (w *window) useCustomModel() {
+	w.draft.Provider = ""
+	w.activeChoice = modelPrefs{}
 	w.workspaceMode, w.homeTask.notice, w.confirm = localWorkspaceMode, "", ""
 }
 
 func (w *window) invalidateCatalog() {
 	w.useCustomModel()
+	w.catalogElapsed = 0
 	w.catalogBase, w.catalogModels, w.draft.Model = "", nil, ""
 }
 
@@ -223,60 +327,39 @@ func (w *window) hasCatalog() bool {
 	return w.catalogBase == w.draft.Base && len(w.catalogModels) > 0
 }
 
-func (w *window) customLaunchBlock() string {
-	p, state := w.draft, w.workspace
-	switch {
-	case strings.TrimSpace(p.Base) == "":
-		return "请填写模型服务地址"
-	case w.modelKey.Value != "":
-		return "API Key 仅用于获取模型，CS 暂不支持带密钥启动"
-	}
-	if _, err := workspaceOrigin(p.Base); err != nil {
-		return "此地址仅可获取模型，启动需要本机 HTTP 服务"
-	}
-	if state.Unknown {
-		return "无法确认后台状态，请刷新"
-	}
-	if state.Running && (!state.Configured || p != w.saved) {
-		return "请先停止后台，再更改启动配置"
-	}
-	fromCatalog := w.hasCatalog() && slices.Contains(w.catalogModels, p.Model)
-	fromSaved := p.Base == w.saved.Base && p.Model == w.saved.Model
-	if p.Model == "" || (!fromCatalog && !fromSaved) {
-		return "请先获取模型，再选择默认模型"
-	}
-	return ""
-}
-
 func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
+	if w.draft.Provider != "" {
+		ui.Text(c, "请先停止后台，再更改模型服务。")
+		return
+	}
 	t := c.Theme()
 	launchGroup(c.Key("local-connection")).Padding(sp.pad, 18).Gap(sp.gap + 2).Transition(launcherPanelMotion).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(23).Gap(10).Children(func() {
 			ui.Icon(c, modelIcon).FontSize(t.Rem(1.32)).TextColor(t.Accent)
-			ui.Text(c, "模型配置").FontSize(t.Rem(1.15)).FontWeight(600).Role(ui.RoleHeading)
-			w.launchStatus(c)
+			ui.Text(c, "本机模型目录").FontSize(t.Rem(1.15)).FontWeight(600).Role(ui.RoleHeading)
+
 			if w.hasCatalog() {
-				ui.Badge(c, fmt.Sprintf("已获取 %d 个模型", len(w.catalogModels))).Background(t.Success.Alpha(.12)).TextColor(t.Success).Role(ui.RoleStatus)
+				connectionStatus(c, w.catalogElapsed, fmt.Sprintf("已获取 %d 个模型", len(w.catalogModels)))
 			}
 			ui.Spacer(c)
-			if w.saved.Model != "" && (w.draft != w.saved || w.modelKey.Value != "") {
+			if w.saved.Model != "" && w.saved.Provider == "" && (w.draft != w.saved || w.modelKey.Value != "") {
 				ui.Button(c, "取消更改").Padding(2, 9).Disabled(w.homeTask.busy()).OnClick(func() {
 					w.modelKey.clear()
 					w.invalidateCatalog()
 					w.draft = w.saved
+					if w.draft.Provider != "" {
+						w.draft = workspacePrefs{Source: w.draft.Source}
+					}
 					if w.path != "" {
 						w.selectSource()
 					}
 				})
-			} else {
-				hint := "可查询目录；此版本不支持外部模型推理"
-				ui.Text(c, hint).FontSize(t.Rem(.94)).TextColor(t.TextMuted)
 			}
 		})
 		ui.Form(c, func() {
-			ui.Field(c, "服务地址", func() {
+			ui.Field(c, "Base URL", func() {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					endpoint := ui.TextInput(c.Key("workspace-endpoint"), &w.draft.Base).Label("模型服务地址").
+					endpoint := ui.TextInput(c.Key("workspace-endpoint"), &w.draft.Base).Label("Base URL").
 						Placeholder("http://127.0.0.1:3425/v1").Grow(1).MinWidth(0).Disabled(w.homeTask.busy())
 					if endpoint.Changed() {
 						w.modelKey.clear()
@@ -301,7 +384,7 @@ func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
 					}
 				})
 			})
-			ui.Field(c, "默认模型", func() {
+			ui.Field(c, "模型 ID", func() {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
 					if w.hasCatalog() {
 						picker := ui.Select
@@ -312,11 +395,53 @@ func (w *window) localConnectionFields(c *ui.Context, sp launchSpacing) {
 							w.useCustomModel()
 						}
 					} else {
-						ui.TextInput(c.Key("workspace-default"), &w.draft.Model).Label("默认模型").Placeholder("获取后选择模型").ReadOnly(true).Grow(1).MinWidth(0)
+						ui.TextInput(c.Key("workspace-default"), &w.draft.Model).Label("模型 ID").Placeholder("获取后选择模型").ReadOnly(true).Grow(1).MinWidth(0)
 					}
 				})
 			})
-
 		}).FillWidth().Gap(sp.gap)
 	})
+}
+
+// Keep a manual service draft separate from the model library.
+func (w *window) applyPreferred() {
+	if w.workspace.Running {
+		return
+	}
+	if len(w.library.items) == 0 {
+		if w.activeChoice.Model != "" || w.draft.Provider != "" {
+			w.draft = w.saved
+			if w.draft.Provider != "" {
+				w.draft = workspacePrefs{Source: w.draft.Source}
+			}
+			w.activeChoice = modelPrefs{}
+			w.catalogBase, w.catalogModels, w.catalogElapsed = "", nil, 0
+		}
+		return
+	}
+	w.activateModel(w.library.items[0])
+}
+func (w *window) activateModel(p modelPrefs) {
+	w.activeChoice = p
+	w.modelKey.clear()
+	w.catalogBase, w.catalogModels, w.catalogElapsed = "", nil, 0
+	w.draft.Base, w.draft.Model, w.draft.Provider = "", "", ""
+	if base, err := workspaceOrigin(p.Base); err == nil && w.sessionKeys[p].Value == "" && (p.Protocol == localmodel.Anthropic || p.Protocol == magpieProtocol) {
+		w.draft.Base, w.draft.Model = base, p.Model
+		w.syncCatalog(p)
+	}
+}
+
+func (w *window) syncCatalog(p modelPrefs) {
+	if w.activeChoice != p || w.draft.Model != p.Model || w.sessionKeys[p].Value != "" {
+		return
+	}
+	base, err := workspaceOrigin(p.Base)
+	if err != nil || base != w.draft.Base {
+		return
+	}
+	w.catalogBase, w.catalogModels, w.catalogElapsed = "", nil, 0
+	if d := w.checkLatency(p); d > 0 {
+		w.catalogBase, w.catalogModels, w.catalogElapsed = base, []string{p.Model}, d
+	}
 }

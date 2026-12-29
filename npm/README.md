@@ -1,25 +1,67 @@
 # CS Manager
 
-Install CS Manager with Node.js 20 or later on macOS arm64, Linux x64, or Windows x64. Use a Node.js installation matching the target architecture.
+CS Manager detects and manages Claude Science installations. The npm launcher requires Node.js 20 or later on Apple Silicon macOS, Linux x64, or Windows x64. Use a Node.js build for the target architecture.
+
+## Install
+
+When the package is available on the public registry, run the following commands.
 
 ```sh
 npm install --global @cretu/cs-manager
 cs-manager
 ```
 
-On macOS, select a verified version and choose Original mode or Custom models on the launch screen or in the menu bar. Original mode opens the official desktop app. Custom models uses a separate desktop window with an isolated backend. In either mode, the web button opens your workspace in the system default browser. Click it again at any time to get a fresh link to the same running backend. The manager tracks the desktop app and backend independently of browser tabs.
+If npm reports E404, keep using your current version or install a trusted local tarball. The offline command below uses an example version. Substitute the filename of the tarball you have.
 
-Model Management queries loopback services and stores catalog entries on every platform. On macOS, the Custom models launch screen can also query remote HTTPS and key-protected endpoints; selecting an ID there updates that launch configuration. Catalog keys stay in memory and are cleared when the address changes.
+```sh
+npm install --global --offline --ignore-scripts ./cretu-cs-manager-1.5.3.tgz
+cs-manager --version
+```
 
-Opening the isolated workspace requires verified Claude Science 0.1.76 and a local HTTP service that supplies its catalog without a key. You can sign in through the official Claude account flow. Version 0.1.76 provides no supported authorization for external inference. Even after sign-in, the isolated workspace cannot select an external model or run inference. It does not fall back to an official model or send it your prompt.
+To prepare a tarball from source on an Apple Silicon Mac, run `make package` at the repository root, then `cd npm && npm pack`. The npm tarball contains the manager. The official Claude Science archive is separate.
 
-Use `cs-manager launch` to start the official macOS app and `cs-manager launch-local` to open its workspace in your default browser. Use `cs-manager start` and `cs-manager stop` to control the official background instance on macOS or Linux.
+## Applications and model discovery
 
-Run `cs-manager --version` to print the bundled app version. `cs-manager update` (also `cs-manager self-update`) explicitly runs `npm install --global @cretu/cs-manager@latest` for a global installation. Quit CS Manager from the menu bar or system tray and start it again to use the new version. Closing the window hides it when the tray is available. Arguments such as `update <version>` go directly to the app's CLI, with its standard streams and exit status.
+On macOS, **Native mode** (原生模式) opens the official Claude Science app or web interface and uses the official sign-in process.
+
+**Custom mode** (自定义模式) requires the signed Claude Science 0.1.76 app. Version 1.5.3 restores the Projects interface, history and model selection used by CS Manager 1.4.4. Folder grants, tool approvals and file downloads are available in the same interface. The app and web view share one background service. Select a preferred model under the gear → 模型配置, return home and launch the app or web view. Custom mode uses your chosen provider without signing in to Claude or using Claude cloud entitlements. Each provider has its own access requirements.
+
+Local Anthropic Messages endpoints that accept requests without a key, including compatible Magpie gateways, connect directly. For other sources, CS Manager runs an in-memory adapter connected to the Science project through a private local socket. Supported API types include Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. Use HTTPS for remote endpoints. Loopback endpoints can use HTTP. The ChatGPT connection through local Codex supports text and structured tool requests, with execution and approvals handled by Science. Tool support depends on the model and protocol.
+
+Keep CS Manager running when using the adapter. After quitting, reopen CS Manager, reenter any required API or gateway key and restart the custom service. Stop the service before backing up the entire `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/` directory, including the original database and encryption key. Native mode uses its own data.
+
+Click the gear to open settings. Model configuration is the default page.
+
+| Setting | Purpose |
+| --- | --- |
+| 返回首页 | Return to the mode selector and launch controls |
+| 模型配置 | Check connections, measure elapsed time and retrieve model lists |
+| 本机服务 | Configure a local Anthropic Messages service |
+| 安装管理 | Detect, install, update or restore Claude Science, or use 打开 Claude to open Claude Desktop |
+| 管理器更新 | Check for CS Manager updates on npm |
+
+Model configuration supports custom APIs and a running local Magpie gateway. On macOS it also detects supported ChatGPT sign-ins via the signed Codex executable bundled with a local OpenAI app. The plan and quota depend on the account and the information returned. A green dot means the last catalog request succeeded. The displayed time includes catalog retrieval. These read-only checks send no chat messages and do not test inference access. API keys and gateway keys stay in memory until you quit the manager.
+
+## Offline Claude Science installation on macOS
+
+Keep the original arm64 ZIP for Claude Science 0.1.76, build `806773b6`. Place the unmodified file at the path below. Repacked archives and symbolic links cannot be used.
+
+```text
+~/Library/Application Support/CS Manager/archives/0.1.76-806773b6/Claude-Science-Desktop-darwin-arm64.zip
+```
+
+The original file is 207,663,498 bytes with SHA-256 `c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb`. Quit the standalone app and stop its background service, then run `cs-manager check-update` and `cs-manager install`. The manager checks the official feed first. If the feed is unavailable or points to the exact archived build, installation can use the verified local ZIP. The installer checks the signature, version and signing fingerprint before replacing the application. It refuses invalid manifests, damaged archives and downgrades. Native mode still requires official account access.
+
+## Commands and updates
+
+- `cs-manager --version` prints the bundled manager version.
+- `cs-manager check-update` checks Claude Science. On macOS and Linux, `cs-manager install` installs or updates Claude Science. The macOS installer verifies the expected release again before making changes.
+- `cs-manager launch` opens the official macOS application. `cs-manager launch-local` opens the local web interface. Use `cs-manager start` and `cs-manager stop` for the official background service on macOS or Linux.
+- `cs-manager self-update` or `cs-manager update` updates a global npm installation of CS Manager. It checks the public registry, skips older or equal versions, and installs the exact newer version with lifecycle scripts disabled. Arguments such as `update <version>` go to the Claude Science CLI handler. After a manager update, quit CS Manager from the menu bar or tray and run `cs-manager` again. Closing the window alone can leave the previous process running.
 
 The launcher sets `CS_MANAGER_NPM_MANAGED=1` for the app only when its package directory matches `@cretu/cs-manager` under the global module directory reported by the `npm` on `PATH`. It clears any inherited value on other launches. Local installs, `npx`, and linked source checkouts can run the app. To change their version, use the installation method that created them.
 
-The npm package includes all three platform builds. Linux and Windows launch the bundled executable directly. On macOS, the CLI extracts the signed app on first launch under `~/Library/Caches/com.cretu.cs-manager.npm/<version>` using a private staging directory and an atomic rename. It verifies the macOS code signature before installing the cache entry and before executing the app. If a cached signature fails verification, quit the app and remove the affected version directory to extract a fresh copy on the next launch.
+The npm package includes all three platform builds. Linux and Windows launch the bundled executable directly. On macOS, the CLI extracts the signed app on first launch under `~/Library/Caches/com.cretu.cs-manager.npm/<version>-<archive-sha256>` using a private staging directory and an atomic rename. It verifies the macOS code signature before installing the cache entry and before executing the app. If a cached signature fails verification, quit the app and remove the affected cache directory to extract a fresh copy on the next launch.
 
 ## Publishing
 

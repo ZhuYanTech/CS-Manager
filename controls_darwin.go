@@ -55,7 +55,7 @@ func (w *window) modeSelector(c *ui.Context) {
 				Children(func() { ui.Text(c, label).SingleLine() })
 		}
 	})
-	if mode.Track.FillEqually().Width(212).Changed() {
+	if mode.Track.FillEqually().Width(232).Changed() {
 		w.setMode(w.workspaceMode)
 	}
 }

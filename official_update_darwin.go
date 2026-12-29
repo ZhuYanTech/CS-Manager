@@ -28,6 +28,8 @@ const maxArchive = 2 << 30
 type officialRelease struct {
 	Version string
 	URL     string
+	// Deliberately private. A network response cannot select a local file.
+	fromArchive bool
 }
 type exchangeReceipt struct {
 	Before, After appIdentity
@@ -90,19 +92,39 @@ func parseFeed(raw []byte) (officialRelease, error) {
 	}
 	return result, nil
 }
-func latestRelease(ctx context.Context) (officialRelease, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+func fetchMacFeed(ctx context.Context) ([]byte, error) {
+	timeout := 20 * time.Second
+	if file, err := officialArchivePath(); err == nil {
+		if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() {
+			timeout = 5 * time.Second
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	res, err := getRelease(ctx, releaseBase+"app-update-darwin-arm64.json")
 	if err != nil {
-		return officialRelease{}, err
+		return nil, err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
-	if err != nil {
-		return officialRelease{}, err
+	return io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+}
+
+func latestRelease(ctx context.Context) (officialRelease, error) {
+	b, err := fetchMacFeed(ctx)
+	if err == nil {
+		// An invalid or untrusted manifest is not evidence of an outage.
+		return parseFeed(b)
 	}
-	return parseFeed(b)
+	if ctx.Err() != nil {
+		return officialRelease{}, ctx.Err()
+	}
+	if verifyErr := copyOfficialArchive(ctx, io.Discard); verifyErr != nil {
+		if errors.Is(verifyErr, os.ErrNotExist) {
+			return officialRelease{}, err
+		}
+		return officialRelease{}, verifyErr
+	}
+	return officialRelease{Version: pinnedVersion, URL: officialArchiveURL, fromArchive: true}, nil
 }
 
 func identifyApp(app string) (appIdentity, error) {
@@ -232,6 +254,7 @@ func checkOfficial(ctx context.Context, app string) (updateState, error) {
 		return s, err
 	}
 	s.setLatestMacRelease(r.Version)
+	s.ChannelAvailable = !r.fromArchive
 	return s, nil
 }
 
@@ -245,26 +268,18 @@ func downloadApp(ctx context.Context, r officialRelease, dir string) (string, er
 	if !trustedAsset(r.URL) {
 		return "", errors.New("更新地址无效")
 	}
-	res, err := getRelease(ctx, r.URL)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
 	archive := filepath.Join(dir, "release.zip")
 	f, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(res.Body, maxArchive+1))
+	copyErr := stageOfficialArchive(ctx, r, f)
 	closeErr := f.Close()
 	if copyErr != nil {
-		return "", fmt.Errorf("官方安装包下载中断：%w", copyErr)
+		return "", copyErr
 	}
 	if closeErr != nil {
 		return "", fmt.Errorf("无法保存官方安装包：%w", closeErr)
-	}
-	if n > maxArchive {
-		return "", errors.New("官方安装包超过大小限制")
 	}
 	if err := validateArchive(archive); err != nil {
 		return "", err
@@ -274,7 +289,7 @@ func downloadApp(ctx context.Context, r officialRelease, dir string) (string, er
 	}
 	candidate := filepath.Join(dir, "Claude Science.app")
 	id, err := identifyApp(candidate)
-	if err != nil || !id.Official || id.Version != r.Version {
+	if err != nil || !id.Official || id.Version != r.Version || r.URL == officialArchiveURL && id != pinnedSource() {
 		return "", errors.New("下载的应用与官方签名或发布版本不匹配")
 	}
 	return candidate, nil
@@ -394,7 +409,7 @@ func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing 
 		if err != nil {
 			return err
 		}
-		if !onlyIfMissing && r.Version != expected {
+		if r.Version != expected && (!onlyIfMissing || expected != "") {
 			return errors.New("官方版本已变化，请重新检查更新")
 		}
 		cmp, _ := compareVersions(r.Version, before.Version)
@@ -416,7 +431,10 @@ func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing 
 			return err
 		}
 		after, err := identifyApp(candidate)
-		if err != nil {
+		if err != nil || !after.Official || after.Version != r.Version || r.URL == officialArchiveURL && after != pinnedSource() {
+			return errors.New("安装前重新验证官方签名或发布版本失败")
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := os.Remove(filepath.Join(dir, "release.zip")); err != nil {

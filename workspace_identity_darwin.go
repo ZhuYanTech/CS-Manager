@@ -31,11 +31,12 @@ var (
 
 // Older verified app bundles can be stopped and replaced. New builds carry only the CLI and web resources.
 const firstBundleRevision = 4 // First CLI-only .bundle, still valid for stopping and migration.
-const runtimeRevision = 8
+const runtimeRevision = 9
 const workspaceBundleName = "Claude Science Runtime.bundle"
 const workspaceBundleID = "com.cretu.csmanager.science-runtime"
 
 type buildReceipt struct {
+	Provider  string      `json:"provider,omitempty"`
 	Runtime   int         `json:"runtime_revision,omitempty"`
 	Schema    int         `json:"schema"`
 	Base      string      `json:"base"`
@@ -155,7 +156,7 @@ func readBuildReceipt(app string) (buildReceipt, error) {
 		return buildReceipt{}, errors.New("构建凭据无效")
 	}
 	canonicalBase, baseErr := workspaceOrigin(receipt.Base)
-	if baseErr != nil || canonicalBase != receipt.Base || !localmodel.ValidWorkspaceID(receipt.Model) ||
+	if receipt.Provider != "" && (receipt.Runtime < 9 || receipt.Base != managedOrigin || !sha256Pattern.MatchString(receipt.Provider)) || baseErr != nil || canonicalBase != receipt.Base || !localmodel.ValidWorkspaceID(receipt.Model) ||
 		receipt.Candidate.Version != receipt.Source.Version || receipt.Candidate.Official ||
 		!cdHashPattern.MatchString(receipt.Candidate.CDHash) ||
 		!sha256Pattern.MatchString(receipt.CLI) ||
@@ -190,7 +191,7 @@ func verifyWorkspaceBuild(app, home string, receipt buildReceipt) error {
 	}
 	var config workspaceConfig
 	manifest, err := os.ReadFile(filepath.Join(app, "Contents/Resources/local-instance.json"))
-	if err != nil || json.Unmarshal(manifest, &config) != nil || config.Schema != 1 || config.BaseURL != receipt.Base || config.Model != receipt.Model || config.CLISHA256 != cli || config.ManagerHome != home {
+	if err != nil || json.Unmarshal(manifest, &config) != nil || config.Provider != receipt.Provider || config.Schema != 1 || config.BaseURL != receipt.Base || config.Model != receipt.Model || config.CLISHA256 != cli || config.ManagerHome != home {
 		return errors.New("本地 API 设置或隔离目录校验失败")
 	}
 	return nil
@@ -201,7 +202,7 @@ func pinnedSource() appIdentity {
 }
 
 func (r buildReceipt) matchesWorkspace(p workspacePrefs, source appIdentity) bool {
-	return r.Runtime == runtimeRevision && r.Base == p.Base && r.Model == p.Model && r.Source == source
+	return r.Runtime == runtimeRevision && r.Provider == p.Provider && r.Base == p.Base && r.Model == p.Model && r.Source == source
 }
 
 func verifiedWorkspace(layout workspaceLayout) (string, buildReceipt, error) {

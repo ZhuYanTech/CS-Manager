@@ -35,3 +35,24 @@ func (key APIKey) apply(req *http.Request) error {
 	}
 	return nil
 }
+
+// The default for new providers follows the selected protocol. Keep an
+// explicit authentication override for gateways that use a different header.
+func (key APIKey) headers(req *http.Request, protocol string, kind endpointKind) error {
+	switch protocol {
+	case Anthropic:
+		req.Header.Set("anthropic-version", "2023-06-01")
+		if kind == provider && key.Mode == "" {
+			key.Mode = XAPIKey
+		}
+	case OpenAI:
+	case Responses:
+		if kind != provider {
+			return errors.New("请选择接口协议。")
+		}
+	default:
+		return errors.New("请选择接口协议。")
+	}
+	req.Header.Set("Accept", "application/json")
+	return key.apply(req)
+}

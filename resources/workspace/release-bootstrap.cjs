@@ -33,12 +33,17 @@ function configure() {
   const env = process.env;
   const home = managerHome(config, env);
   holdStartupLease(home);
+  delete env.CS_MANAGER_PROVIDER;
+  if (config.provider !== undefined) {
+    if (url.origin !== 'http://127.0.0.1:1' || !/^[a-f0-9]{64}$/.test(config.provider)) throw Error('Invalid Manager model source');
+    env.CS_MANAGER_PROVIDER = config.provider;
+  }
   delete env.CS_RELEASE_VALIDATION_HOME;
   env.HOME = home;
   managerData = path.join(home, '.claude-science');
-  for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS',
+  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS',
       'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) delete env[key];
-  Object.assign(env, {CS_LOCAL_MODE: '1', CS_LOCAL_BASE_URL: url.origin, CS_LOCAL_HOME: home,
+  Object.assign(env, {CS_LOCAL_MODE: '1', ANTHROPIC_BASE_URL: url.origin, CS_LOCAL_HOME: home,
     CS_LOCAL_DEFAULT_MODEL: config.model, CS_LOCAL_MODULE: path.join(resources, 'local-runtime.cjs'),
     CS_LOCAL_WEB_DIST: path.join(resources, 'local-web-dist')});
 }
@@ -86,7 +91,13 @@ function validateServe(settings, skipApprovals, noSandbox, appOrigin) {
       skipApprovals || noSandbox || appOrigin || settings.base_path) {
     throw Error('Expected a protected loopback instance and standard data root');
   }
-
+  const model = process.env.CS_LOCAL_DEFAULT_MODEL;
+  settings.max_tokens ??= 8192;
+  if (settings.lineage_extraction_model === 'claude-sonnet-4-6') settings.lineage_extraction_model = model;
+  if (settings.llm.kernel_default_model === 'claude-haiku-5-5') settings.llm.kernel_default_model = model;
+  if (settings.llm.kernel_reasoning_model === 'claude-sonnet-5') settings.llm.kernel_reasoning_model = model;
+  if (settings.verification.reviewer_model === 'claude-sonnet-5') settings.verification.reviewer_model = null;
+  settings.verification.terminal_sniff_model ??= model;
 }
 // The OS panel is the only component that browses outside existing grants.
 // No request data goes into the script. A selection alone changes no permissions.
@@ -134,9 +145,4 @@ function beginShutdown(registry) {
   return true;
 }
 function checkDispatch() { if (draining) throw Error('Daemon is shutting down'); }
-// A successful official catalog lookup does not grant external inference. Never
-// fall back to the official provider for prompts intended for a local service.
-function denyCustomRoute() {
-  throw Error('Custom inference is unavailable: this Claude Science version does not authorize external model backends.');
-}
-module.exports = {denyCustomRoute, configure, fileKeysOnly, requireFreshKeys, beginShutdown, execute, checkDispatch, validateServe, pickFolder};
+module.exports = {configure, fileKeysOnly, requireFreshKeys, beginShutdown, execute, checkDispatch, validateServe, pickFolder};

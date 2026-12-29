@@ -10,11 +10,27 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Cretu/CS-Manager/internal/localmodel"
 )
 
-type modelPrefs struct{ Base, Model, Protocol string }
+const (
+	chatGPTProtocol = "ChatGPT"
+	magpieProtocol  = "Magpie"
+)
+
+const (
+	libraryTab = iota
+	magpieTab
+	chatGPTTab
+)
+
+type modelPrefs struct {
+	Base, Model, Protocol string
+	Name                  string `json:",omitempty"`
+	Effort                string `json:",omitempty"`
+}
 
 // The first entry is the preferred model. Editing never mutates saved entries.
 type modelLibrary struct {
@@ -27,12 +43,30 @@ type modelLibrary struct {
 type modelEditor struct {
 	index int // -1 adds an entry
 	modelPrefs
-	key sessionKey
-	ids []string
+	key     sessionKey
+	ids     []string
+	elapsed time.Duration
 }
 
 func (p modelPrefs) normalized() (modelPrefs, error) {
-	base, err := localmodel.BaseURL(p.Base)
+	p.Name = strings.TrimSpace(p.Name)
+	if len(p.Name) > 120 || strings.ContainsAny(p.Name, "\r\n\t") {
+		return p, errors.New("请使用简短的单行配置名称。")
+	}
+	if p.Protocol == chatGPTProtocol {
+		if p.Base != "" || !localmodel.ValidID(p.Model) || (p.Effort != "" && (len(p.Effort) > 32 || !localmodel.ValidID(p.Effort))) {
+			return p, errors.New("ChatGPT 模型配置无效。")
+		}
+		return p, nil
+	}
+	if p.Effort != "" {
+		return p, errors.New("只有 ChatGPT 来源支持设置推理强度。")
+	}
+	resolve := localmodel.ProviderBaseURL
+	if p.Protocol == magpieProtocol {
+		resolve = localmodel.BaseURL
+	}
+	base, err := resolve(p.Base)
 	if err != nil {
 		return p, err
 	}
@@ -40,18 +74,27 @@ func (p modelPrefs) normalized() (modelPrefs, error) {
 	if !localmodel.ValidID(p.Model) {
 		return p, errors.New("模型 ID 应以字母或数字开头，不含空格，最多 256 个字符。")
 	}
-	if p.Protocol != localmodel.Anthropic && p.Protocol != localmodel.OpenAI {
-		return p, errors.New("请选择接口协议。")
+	if p.Protocol != localmodel.Anthropic && p.Protocol != localmodel.OpenAI && p.Protocol != localmodel.Responses && p.Protocol != magpieProtocol {
+		return p, errors.New("请选择 API 类型。")
 	}
 	return p, nil
 }
 
+func defaultModel() modelPrefs {
+	return modelPrefs{Protocol: localmodel.OpenAI}
+}
+
 func (m *modelLibrary) begin(i int) {
-	p := modelPrefs{Base: "http://127.0.0.1:3425/v1", Protocol: localmodel.Anthropic}
+	p := defaultModel()
 	if i >= 0 {
 		p = m.items[i]
-	} else if len(m.items) > 0 {
-		p.Base, p.Protocol = m.items[0].Base, m.items[0].Protocol
+	} else {
+		for _, item := range m.items {
+			if item.Protocol != chatGPTProtocol && item.Protocol != magpieProtocol {
+				p.Base, p.Protocol = item.Base, item.Protocol
+				break
+			}
+		}
 	}
 	m.edit = &modelEditor{index: i, modelPrefs: p}
 }
@@ -175,4 +218,37 @@ func saveModels(file string, items []modelPrefs) error {
 		return err
 	}
 	return os.Rename(f.Name(), file)
+}
+
+func (p modelPrefs) title() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Model
+}
+
+// Keep entered keys only in memory, scoped to this exact saved choice.
+// Neither another endpoint nor another protocol inherits them.
+func (w *window) rememberKey(p modelPrefs, key localmodel.APIKey) {
+	if key.Value == "" {
+		delete(w.sessionKeys, p)
+		return
+	}
+	if w.sessionKeys == nil {
+		w.sessionKeys = make(map[modelPrefs]localmodel.APIKey)
+	}
+	w.sessionKeys[p] = key
+}
+
+func (w *window) retainKeys(items []modelPrefs) {
+	for p := range w.checked {
+		if !slices.Contains(items, p) {
+			delete(w.checked, p)
+		}
+	}
+	for p := range w.sessionKeys {
+		if !slices.Contains(items, p) {
+			w.rememberKey(p, localmodel.APIKey{})
+		}
+	}
 }

@@ -129,6 +129,7 @@ func (w *window) desktop() {
 			}
 		})
 		w.refreshOnOpen()
+		w.scanGateway(true)
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if !e.SessionEnding && w.blocksClose() {
@@ -136,6 +137,12 @@ func (w *window) desktop() {
 			w.toast = "操作进行中，请在完成后退出。"
 			show()
 			return
+		}
+		if s := w.subscription; s != nil && s.cancel != nil {
+			s.cancel()
+		}
+		if w.gateway.cancel != nil {
+			w.gateway.cancel()
 		}
 		quitting = true
 	})

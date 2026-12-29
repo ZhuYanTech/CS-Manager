@@ -30,6 +30,7 @@ var modelAdapter []byte
 var folderPicker []byte
 
 type workspaceConfig struct {
+	Provider    string `json:"provider,omitempty"`
 	Schema      int    `json:"schema"`
 	BaseURL     string `json:"baseURL"`
 	Model       string `json:"model"`
@@ -48,7 +49,16 @@ const workspacePlist = `<?xml version="1.0" encoding="UTF-8"?>
 func buildWorkspace(ctx context.Context, source, output, home string, p workspacePrefs, progress func(string)) (buildReceipt, error) {
 	var receipt buildReceipt
 	progress("核对模型服务和所选模型")
-	models, err := (localmodel.APIKey{}).CustomCatalog(ctx, p.Base)
+	var models []string
+	var err error
+	if p.Provider != "" {
+		if p.Base != managedOrigin || !sha256Pattern.MatchString(p.Provider) {
+			return receipt, errors.New("模型来源配置无效")
+		}
+		models, err = localmodel.SocketCatalog(ctx, modelSocket(home, p.Provider))
+	} else {
+		models, err = (localmodel.APIKey{}).CustomCatalog(ctx, p.Base)
+	}
 	if err != nil {
 		return receipt, fmt.Errorf("工作区模型目录检查失败：%w", err)
 	}
@@ -60,7 +70,7 @@ func buildWorkspace(ctx context.Context, source, output, home string, p workspac
 	if err != nil {
 		return receipt, fmt.Errorf("构建本机工作区失败：%w", err)
 	}
-	config := workspaceConfig{Schema: 1, BaseURL: p.Base, Model: p.Model, ManagerHome: home, CLISHA256: digest}
+	config := workspaceConfig{Provider: p.Provider, Schema: 1, BaseURL: p.Base, Model: p.Model, ManagerHome: home, CLISHA256: digest}
 	// Signing touches only the private copy. Re-check the original concurrently
 	// and require both results before writing the build receipt.
 	progress("签名并验证运行组件")
@@ -76,7 +86,7 @@ func buildWorkspace(ctx context.Context, source, output, home string, p workspac
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}
-	return buildReceipt{Schema: 1, Runtime: runtimeRevision, Base: p.Base, Model: p.Model, Source: pinnedSource(), Candidate: identity, CLI: digest}, nil
+	return buildReceipt{Provider: p.Provider, Schema: 1, Runtime: runtimeRevision, Base: p.Base, Model: p.Model, Source: pinnedSource(), Candidate: identity, CLI: digest}, nil
 }
 
 func signWorkspacePart(ctx context.Context, path string, executable bool) error {

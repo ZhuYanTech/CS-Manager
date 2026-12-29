@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
@@ -56,7 +57,9 @@ function cachedApp() {
   fs.mkdirSync(caches, { recursive: true });
   const cache = path.join(caches, 'com.cretu.cs-manager.npm');
   privateDirectory(cache);
-  const destination = path.join(cache, version);
+  // A locally repacked release can have the same version as an older build.
+  const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  const destination = path.join(cache, `${version}-${digest}`);
   const app = path.join(destination, appName);
   if (!fs.existsSync(destination)) {
     const stage = fs.mkdtempSync(path.join(cache, '.extract-'));
@@ -72,8 +75,56 @@ function cachedApp() {
       fs.rmSync(stage, { recursive: true, force: true });
     }
   }
+  privateDirectory(destination);
   verify(app);
   return app;
+}
+
+const registry = '--registry=https://registry.npmjs.org';
+
+function versionParts(v) {
+  if (typeof v !== 'string' || !/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(v)) {
+    throw new Error('无法确认 CS Manager 版本，已停止更新。');
+  }
+  return v.split('.').map(Number);
+}
+
+function newer(latest, current) {
+  const a = versionParts(latest);
+  const b = versionParts(current);
+  const part = a.findIndex((value, i) => value !== b[i]);
+  return part !== -1 && a[part] > b[part];
+}
+
+function readPackageVersion() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (pkg.name !== name) throw new Error('无法确认全局包的名称。');
+  return pkg.version;
+}
+
+function update(npm, env) {
+  const [cmd, prefix] = npm;
+  const invoke = (args, timeout) => {
+    const result = spawnSync(cmd, [...prefix, ...args], { env, timeout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    if (result.status !== 0) {
+      if (/\bE404\b/.test(result.stdout) || /\bE404\b/.test(result.stderr)) {
+        throw new Error('npm 尚未提供此包，当前版本可继续使用。');
+      }
+      throw new Error('npm 更新失败，请检查网络、npm 配置和全局目录写入权限。');
+    }
+    return result.stdout;
+  };
+  const output = invoke(['view', `${name}@latest`, 'version', '--json', registry], 20000);
+  let latest;
+  try { latest = JSON.parse(output); }
+  catch { throw new Error('npm 返回了无法识别的版本。'); }
+  if (!newer(latest, version) || !newer(latest, readPackageVersion())) {
+    console.log('当前已安装同版本或更高版本。');
+    return;
+  }
+  invoke(['install', '--global', '--ignore-scripts', registry, `${name}@${latest}`], 180000);
+  if (readPackageVersion() !== latest) throw new Error('无法核对更新后的全局包版本。');
+  console.log(`已安装 CS Manager ${latest}。请完全退出管理器，再通过 cs-manager 启动新版。`);
 }
 
 function main() {
@@ -89,7 +140,7 @@ function main() {
   if (global) env.CS_MANAGER_NPM_MANAGED = '1';
   if (args.length === 1 && ['update', 'self-update'].includes(args[0])) {
     if (!global) throw new Error('Updating CS Manager requires a global npm installation.');
-    return run(npm[0], [...npm[1], 'install', '--global', `${name}@latest`], env);
+    return update(npm, env);
   }
   if (target !== 'darwin-arm64') {
     const filename = target === 'linux-x64' ? 'cs-manager-linux-x64' : 'cs-manager-win32-x64.exe';

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -40,19 +41,74 @@ func npmCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	return cmd
 }
+
+const npmRegistryArg = "--registry=https://registry.npmjs.org"
+
+var (
+	errNPMUnpublished = errors.New("npm 尚未提供此包，当前版本可继续使用。")
+	npmRelease        = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+)
+
+// Different npm versions put JSON errors on stdout or diagnostics on stderr.
+// Never show the raw output, which can contain local paths and registry data.
+func npmFailure(ctx context.Context, out []byte, err error) error {
+	if ctx.Err() != nil {
+		return errors.New("npm 请求已取消或超时，请稍后再试。")
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		for _, data := range [][]byte{out, exit.Stderr} {
+			if strings.Contains(string(data), "E404") {
+				return errNPMUnpublished
+			}
+		}
+	}
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return errors.New("未找到 npm，请安装 Node.js 20 或更高版本。")
+	}
+	return errors.New("无法读取 npm 版本，请检查网络和 npm 配置。")
+}
+
 func npmVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	b, err := npmCommand(ctx, "view", npmPackage+"@latest", "version", "--json", "--registry=https://registry.npmjs.org").Output()
+	b, err := npmCommand(ctx, "view", npmPackage+"@latest", "version", "--json", npmRegistryArg).Output()
 	if err != nil {
-		return "", errors.New("无法读取 npm 版本。请确认已安装 npm、网络可用且发布包已上线。")
+		return "", npmFailure(ctx, b, err)
 	}
 	var v string
-	if json.Unmarshal(b, &v) != nil || !releaseNumber.MatchString(v) {
-		return "", errors.New("npm 返回了无法识别的版本")
+	if json.Unmarshal(b, &v) != nil || !npmRelease.MatchString(v) {
+		return "", errors.New("npm 返回了无法识别的版本。")
 	}
 	return v, nil
 }
+
+// A running app may be older than the global installation, particularly
+// after a successful update or when launching a standalone copy.
+func npmInstalledVersion(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	b, err := npmCommand(ctx, "root", "--global").Output()
+	root := strings.TrimSpace(string(b))
+	if err != nil || !filepath.IsAbs(root) {
+		return "", errors.New("无法确认 npm 全局安装目录，请检查 npm 配置。")
+	}
+	dir := filepath.Join(root, npmPackage)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil || !info.IsDir() {
+		return "", errors.New("全局包目录不可用或为链接，请使用原安装方式更新。")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	var pkg struct{ Name, Version string }
+	if err != nil || json.Unmarshal(data, &pkg) != nil || pkg.Name != npmPackage || !npmRelease.MatchString(pkg.Version) {
+		return "", errors.New("无法确认已安装的 npm 包版本，请检查全局安装。")
+	}
+	return pkg.Version, nil
+}
+
 func upgradeManager(ctx context.Context, expected string) error {
 	v, err := npmVersion(ctx)
 	if err != nil {
@@ -60,13 +116,50 @@ func upgradeManager(ctx context.Context, expected string) error {
 	}
 	cmp, err := compareVersions(v, strings.TrimSpace(buildVersion))
 	if err != nil || v != expected || cmp <= 0 {
-		return errors.New("没有匹配的新版本，请重新检查")
+		return errors.New("没有匹配的新版本，请重新检查。")
+	}
+	installed, err := npmInstalledVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if installed != "" {
+		if cmp, _ := compareVersions(installed, v); cmp >= 0 {
+			return errors.New("全局包已是此版本或更高版本。请退出管理器，再通过 cs-manager 启动新版。")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if err := npmCommand(ctx, "install", "--global", "--ignore-scripts", "--registry=https://registry.npmjs.org", npmPackage+"@"+v).Run(); err != nil {
-		return errors.New("npm 安装失败，请检查全局安装目录的写入权限")
+	if out, err := npmCommand(ctx, "install", "--global", "--ignore-scripts", npmRegistryArg, npmPackage+"@"+v).Output(); err != nil {
+		if failure := npmFailure(ctx, out, err); ctx.Err() != nil || errors.Is(failure, errNPMUnpublished) {
+			return failure
+		}
+		return errors.New("npm 安装失败，请检查网络和全局安装目录的写入权限。")
 	}
+	if got, err := npmInstalledVersion(ctx); err != nil || got != v {
+		return errors.New("无法核对更新后的全局包版本，请检查 npm 全局安装。")
+	}
+	return nil
+}
+
+func installLatestMac(ctx context.Context, app string) error {
+	s, err := checkOfficial(ctx, app)
+	if err != nil {
+		return err
+	}
+	if !s.Available && s.Installed.Official {
+		fmt.Println("已安装 Claude Science", s.Installed.Version)
+		return nil
+	}
+	if !s.Available || !releaseNumber.MatchString(s.Latest) {
+		return errors.New("没有可安装的官方版本，请先运行 cs-manager check-update。")
+	}
+	if !s.ChannelAvailable {
+		fmt.Println("使用本机已验证的 Claude Science 归档", s.Latest)
+	}
+	if _, err := installOfficial(ctx, app, s.Latest); err != nil {
+		return err
+	}
+	fmt.Println("已安装 Claude Science", s.Latest)
 	return nil
 }
 
@@ -85,6 +178,8 @@ func cli(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(s)
 	case len(args) == 1 && (args[0] == "launch-local" || (runtime.GOOS != "windows" && (args[0] == "start" || args[0] == "stop"))):
 		return localInstanceAction(ctx, p, args[0])
+	case runtime.GOOS == "darwin" && len(args) == 1 && args[0] == "install":
+		return installLatestMac(ctx, p)
 	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "install" || args[0] == "update"):
 		_, err := installOfficial(ctx, p, "")
 		return err

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +27,29 @@ func clickControl(t *testing.T, screen *ui.Tester, role ui.Role, label string) {
 		t.Fatalf("%q unavailable at %v in %q", label, r, screen.Texts())
 	}
 	screen.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+}
+
+// Configuration and diagnostics are available without a separate chat surface.
+func assertNoChat(t *testing.T, s *ui.Tester) {
+	t.Helper()
+	for _, a := range s.AccessAll() {
+		switch a.Name {
+		case "工作区", "打开工作区", "新对话", "添加文件", "发送", "消息", "对话记录", "导出", "开始测试":
+			t.Errorf("unexpected chat control %q", a.Name)
+		}
+	}
+}
+
+func assertCatalogStatus(t *testing.T, s *ui.Tester, elapsed time.Duration) {
+	t.Helper()
+	latency := fmt.Sprintf(" · %d ms", elapsed.Milliseconds())
+	if elapsed < time.Millisecond {
+		latency = " · <1 ms"
+	}
+	dot, ok := s.Find("模型目录可用")
+	if elapsed <= 0 || !ok || dot.W <= 0 || dot.H <= 0 || !s.HasText(latency) {
+		t.Fatalf("missing catalog indicator or latency %q: %v", latency, s.Texts())
+	}
 }
 
 func BenchmarkModelLibraryFrame(b *testing.B) {
@@ -63,12 +89,17 @@ func TestNavigationAndModelLibrary(t *testing.T) {
 			t.Fatal(w.modelTask)
 		}
 	}
-	if err := s.Click(modelsPage); err != nil {
+	if runtime.GOOS == "darwin" {
+		clickControl(t, s, ui.RoleButton, "设置")
+	} else if err := s.Click(modelsPage); err != nil {
 		t.Fatal(err)
 	}
-	if !s.HasText("获取模型") || s.HasText("发送") || s.HasText("正在检查版本…") {
+	assertNoChat(t, s)
+	if w.page != modelsPage || !s.HasText("获取模型") || s.HasText("正在检查版本…") {
 		t.Fatal(s.Texts())
 	}
+	clickControl(t, s, ui.RoleTextField, "Base URL")
+	s.Type("http://localhost:3425/v1")
 	clickControl(t, s, ui.RoleComboBox, "模型 ID")
 	s.Type("demo")
 	if err := s.Click(aboutPage); err != nil || !s.HasText("检查管理器更新") {
@@ -138,7 +169,7 @@ func TestCatalogBrowseSearchAndManualID(t *testing.T) {
 	if e.Model != "custom/model" {
 		t.Fatal("manual ID lost", e.Model)
 	}
-	clickControl(t, s, ui.RoleTextField, "本机地址")
+	clickControl(t, s, ui.RoleTextField, "Base URL")
 	s.Type("2")
 	if len(e.ids) > 0 {
 		t.Fatal("stale catalog after address edit")
@@ -157,7 +188,7 @@ func TestLegacyModelAndValidation(t *testing.T) {
 		t.Fatal(m)
 	}
 	m.begin(-1)
-	for _, bad := range []modelPrefs{{"localhost:3425/v1/", "demo", localmodel.Anthropic}, {"https://example.com", "m", localmodel.OpenAI}, {want.Base, "bad id", localmodel.OpenAI}} {
+	for _, bad := range []modelPrefs{{Base: "localhost:3425/v1/", Model: "demo", Protocol: localmodel.Anthropic}, {Base: "http://example.com", Model: "m", Protocol: localmodel.OpenAI}, {Base: want.Base, Model: "bad id", Protocol: localmodel.OpenAI}} {
 		m.edit.modelPrefs = bad
 		if _, err := m.updated(); err == nil {
 			t.Fatal("accepted", bad)
@@ -208,7 +239,7 @@ func TestTrayIconAndActions(t *testing.T) {
 	shown := 0
 	show := func() { shown++ }
 	menu := w.trayMenu(show)
-	if menu.ItemByID("copy") != nil || menu.ItemByID("launch") != nil || menu.ItemByID("quit").Role != mygo.RoleQuit {
+	if menu.ItemByID("desk") != nil || menu.ItemByID("copy") != nil || menu.ItemByID("launch") != nil || menu.ItemByID("quit").Role != mygo.RoleQuit {
 		t.Fatal("wrong empty menu")
 	}
 	menu.ItemByID("models").Click(nil, nil)
@@ -223,7 +254,7 @@ func TestTrayIconAndActions(t *testing.T) {
 	w.state.Installed.Official = true
 	w.library.items = []modelPrefs{{Model: "demo"}}
 	menu = w.trayMenu(show)
-	if menu.ItemByID("copy") == nil || (runtime.GOOS == "darwin" && menu.ItemByID("launch") == nil) {
+	if menu.ItemByID("desk") != nil || menu.ItemByID("copy") == nil || (runtime.GOOS == "darwin" && menu.ItemByID("launch") == nil) {
 		t.Fatal("missing contextual command")
 	}
 }
@@ -240,5 +271,102 @@ func TestNoDuplicateManagerUpdate(t *testing.T) {
 	s.Frame()
 	if s.HasText("通过 npm 更新") || !strings.Contains(strings.Join(s.Texts(), " "), "cs-manager 启动新版") {
 		t.Fatal(s.Texts())
+	}
+}
+
+func TestModelCatalogLatencyOnlyReadsSelectedAPI(t *testing.T) {
+	for _, protocol := range []string{localmodel.OpenAI, localmodel.Responses, localmodel.Anthropic} {
+		t.Run(protocol, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != "/v1/models" || r.ContentLength != 0 {
+					t.Error("only a single catalog GET is allowed")
+					rw.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				wantBearer, wantKey := "Bearer demo-value", ""
+				if protocol == localmodel.Anthropic {
+					wantBearer, wantKey = "", "demo-value"
+				}
+				if r.Header.Get("Authorization") != wantBearer || r.Header.Get("x-api-key") != wantKey {
+					t.Error("wrong catalog authentication method")
+				}
+				fmt.Fprint(rw, `{"data":[{"id":"demo"}]}`)
+			}))
+			defer server.Close()
+			w, finish := newSubscriptionWindow(t)
+			w.page = modelsPage
+			e := w.library.edit
+			e.Protocol, e.Base, e.key.Value = protocol, server.URL, "demo-value"
+			screen := ui.NewTester(w.view, 690, 448)
+			assertNoChat(t, screen)
+			clickControl(t, screen, ui.RoleButton, "获取模型")
+			finish()
+			screen.Frame()
+			assertCatalogStatus(t, screen, e.elapsed)
+			if w.modelTask.failed || e.Model != "demo" || !screen.HasText("已获取 1 个模型") {
+				t.Fatal(screen.Texts())
+			}
+			clickControl(t, screen, ui.RoleButton, "保存模型")
+			finish()
+			screen.Frame()
+			assertNoChat(t, screen)
+			if len(w.library.items) != 1 || w.checkLatency(w.library.items[0]) != e.elapsed {
+				t.Fatal("saved model missing read-only latency")
+			}
+			if data, err := os.ReadFile(w.library.file); err != nil || strings.Contains(string(data), "demo-value") {
+				t.Fatal("could not verify key-free preferences")
+			}
+			clickControl(t, screen, ui.RoleButton, "编辑模型")
+			clickControl(t, screen, ui.RoleTextField, "Base URL")
+			screen.Type("2")
+			if edit := w.library.edit; edit.elapsed != 0 || edit.key.Value != "" || len(edit.ids) > 0 || calls.Load() != 1 {
+				t.Fatal("stale credentials, status, or extra requests after editing base URL")
+			}
+		})
+	}
+}
+
+func TestMagpieCatalogLatencyIsReadOnly(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.ContentLength != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+			t.Error("gateway discovery must be read-only and anonymous")
+		}
+		switch n := calls.Add(1); {
+		case n == 1 && r.RequestURI == "/":
+			fmt.Fprint(rw, `{"name":"magpie","version":"0.1.1","apis":["/v1/chat/completions"]}`)
+		case n == 2 && r.RequestURI == "/v1/models":
+			fmt.Fprint(rw, `{"data":[{"id":"demo/model"}]}`)
+		default:
+			t.Error("unexpected gateway request")
+			rw.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("MAGPIE_ADDR", server.URL)
+	w, finish := newSubscriptionWindow(t)
+	w.page, w.sourceTab = modelsPage, magpieTab
+	w.gateway.key.Value = "clear-on-auto-detect"
+	screen := ui.NewTester(w.view, 690, 448)
+	clickControl(t, screen, ui.RoleButton, "自动检测")
+	finish()
+	screen.Frame()
+	assertNoChat(t, screen)
+	g := &w.gateway
+	assertCatalogStatus(t, screen, g.elapsed)
+	if g.task.failed || g.model != "demo/model" || g.key.Value != "" || !screen.HasText("1 个模型") {
+		t.Fatal(screen.Texts())
+	}
+	clickControl(t, screen, ui.RoleButton, "设为首选")
+	finish()
+	screen.Frame()
+	if len(w.library.items) != 1 || w.checkLatency(g.preference()) != g.elapsed {
+		t.Fatal("missing verified gateway model")
+	}
+	clickControl(t, screen, ui.RoleTextField, "网关密钥")
+	screen.Type("changed")
+	if g.elapsed != 0 || len(g.ids) != 0 || g.model != "" || calls.Load() != 2 {
+		t.Fatal("stale gateway catalog or unexpected model request")
 	}
 }

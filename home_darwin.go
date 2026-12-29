@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Cretu/CS-Manager/internal/localmodel"
@@ -17,8 +16,8 @@ import (
 )
 
 const (
-	localWorkspace    = "自定义模型"
-	officialWorkspace = "原版模式"
+	localWorkspace    = "自定义模式"
+	officialWorkspace = "原生模式"
 
 	officialWorkspaceMode = 0
 	localWorkspaceMode    = 1
@@ -82,9 +81,10 @@ func (w *window) openEntry(mode int, web bool) {
 }
 
 func (w *window) refreshOnOpen() {
+	w.subscription = newMacSubscription()
 	w.modelKey.Mode = localmodel.Bearer
 	launch := launchWorkspaceOnOpen(os.Args[1:])
-	progress := &launchProgress{title: "正在检测环境", icon: packageIcon, total: 2, detail: "读取工作区状态"}
+	progress := &launchProgress{title: "正在检测环境", icon: packageIcon, total: 2, detail: "检测安装状态"}
 	w.progressJob(reading, progress, func(report launchReport) (func(), error) {
 		ctx := context.Background()
 		prefs := loadWorkspacePrefs()
@@ -106,6 +106,8 @@ func (w *window) refreshOnOpen() {
 				w.workspaceMode = localWorkspaceMode
 			}
 			w.applyScan(scan)
+			w.applyPreferred()
+			w.refreshSubscription(true)
 			w.checkLatestOnOpen()
 			if launch && err == nil && !w.appOpen() && w.buildBlock() == "" {
 				w.doMacInstance("app")
@@ -184,8 +186,9 @@ var managerIconPNG []byte
 var managerIcon, _ = ui.DecodeBitmap(managerIconPNG)
 
 func (w *window) platformView(c *ui.Context) {
-	if w.page == modelsPage || w.page == aboutPage {
+	if w.page != homePage && w.page != "" {
 		w.sidebarView(c)
+		w.confirmAction(c)
 		return
 	}
 	w.home(c)
@@ -231,9 +234,7 @@ func (w *window) confirmAction(c *ui.Context) {
 		action = w.stopLocalWorkspace
 	case "install":
 		title, detail, label = "更新 Claude Science？", "将备份当前应用并安装官方 "+w.state.Latest+"。", "确认更新"
-		if w.state.Installed == pinnedSource() && w.state.Latest != pinnedVersion {
-			detail += " 自定义模型仍需 " + pinnedVersion + "，请保留该版本。"
-		}
+
 		action = func() { w.changeMacInstall("install") }
 	case "restore":
 		title, detail, label = "恢复上次安装？", "将恢复应用备份，用户数据库保留当前版本。", "确认恢复"
@@ -246,6 +247,23 @@ func (w *window) confirmAction(c *ui.Context) {
 
 func (w *window) home(c *ui.Context) {
 	sp := spacing(c)
+	switch w.page {
+	case versionsPage:
+		heading(c, versionsPage)
+		w.versionPanel(c, sp)
+		w.homeTask.feedback(c)
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, "Science 已迁至 Claude 桌面端。").Grow(1).TextColor(c.Theme().TextMuted)
+			ui.Button(c.Key("open-claude"), "打开 Claude").Disabled(w.homeTask.busy()).OnClick(w.openClaudeDesktop)
+		})
+		return
+	case localPage:
+		heading(c, localPage)
+		w.localConnectionFields(c, sp)
+		w.homeTask.feedback(c)
+		ui.Text(c, "本机服务使用 Anthropic Messages。其他协议请在「模型配置」中选择。").FillWidth().LineHeight(1.45).TextColor(c.Theme().TextMuted)
+		return
+	}
 	custom := w.workspaceMode == localWorkspaceMode
 	accent := ui.Hex("#4C539A")
 	if custom {
@@ -261,82 +279,80 @@ func (w *window) home(c *ui.Context) {
 	ui.Column(c).Fill().AlignItems(ui.Center).Children(func() {
 		launcherBackdrop(c, custom)
 		w.launchToolbar(c, sp)
-		ui.Divider(c)
-		ui.Scroll(c.Key("launcher")).FillWidth().Grow(1).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(940).Padding(sp.section, sp.inset).Gap(sp.section).Children(func() {
-				if custom {
-					w.localConnectionFields(c, sp)
-				} else {
-					ui.Column(c.Key("official-intro")).FillWidth().Padding(sp.section*2, 4).Gap(8).Transition(launcherPanelMotion).Children(func() {
-						ui.Row(c).Gap(12).Children(func() {
-							ui.Text(c, "Claude Science").FontSize(c.Theme().Rem(2.65)).FontWeight(700).Role(ui.RoleHeading)
-							w.launchStatus(c)
-						})
-						ui.Text(c, "使用 Claude 账号与官方模型").FontSize(c.Theme().Rem(1.1)).TextColor(c.Theme().TextMuted)
-					})
-				}
-				w.versionPanel(c, sp)
-			})
+		ui.Spacer(c)
+		ui.Column(c.Key("launcher")).FillWidth().MaxWidth(640).Padding(0, sp.inset).Gap(13).AlignItems(ui.Center).Children(func() {
+			ui.Image(c, managerIcon).Size(84, 84)
+			ui.Text(c, "Claude Science").FontSize(30).FontWeight(700).Role(ui.RoleHeading)
+			w.launchStatus(c)
+			if w.launch != nil {
+				ui.Column(c.Key("launch-progress")).FillWidth().Padding(16, 24).Gap(9).Children(func() { w.launch.view(c) })
+				return
+			}
+			if w.ready && w.state.DetectedPath == "" {
+				ui.PrimaryButton(c.Key("install"), "一键安装").Padding(10, 28).Disabled(w.homeTask.busy()).OnClick(func() { w.changeMacInstall("install") })
+				w.homeTask.feedback(c)
+				return
+			}
+			if !w.ready {
+				w.homeTask.feedback(c)
+				return
+			}
+			if custom {
+				w.modelSummary(c)
+			}
+			w.launchFooter(c, sp, custom)
 		})
-		ui.Divider(c)
-		w.launchFooter(c, sp, custom)
+		ui.Spacer(c)
+		ui.Box(c).Height(44)
 	})
 	w.confirmAction(c)
 }
 
+var settingsIcon = lineIcon(`<circle cx="12" cy="12" r="3.2"/><path d="M9.5 4.2 10 2h4l.5 2.2 2.1 1.2 2.2-.6 2 3.4-1.6 1.7v4.2l1.6 1.7-2 3.4-2.2-.6-2.1 1.2L14 22h-4l-.5-2.2-2.1-1.2-2.2.6-2-3.4 1.6-1.7V9.9L3.2 8.2l2-3.4 2.2.6Z"/>`)
+
 func (w *window) launchToolbar(c *ui.Context, sp launchSpacing) {
-	ui.Row(c).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(10).Children(func() {
-		ui.Image(c, managerIcon).Size(36, 36).Shrink(0)
-		ui.Column(c).Gap(1).Children(func() {
-			ui.Text(c, "CS Manager").FontWeight(700).FontSize(16)
-			ui.Text(c, strings.TrimSpace(buildVersion)).FontSize(11).TextColor(c.Theme().TextMuted)
-		})
+	ui.Row(c).FillWidth().Padding(sp.bar, sp.inset).Children(func() {
+		ui.Box(c).Width(36)
 		ui.Spacer(c)
 		w.modeSelector(c)
 		ui.Spacer(c)
-		ui.Button(c, modelsPage).OnClick(func() { w.page = modelsPage })
-		if w.npmAvailable {
-			ui.Button(c, "查看更新").OnClick(func() { w.page = aboutPage })
-		} else {
-			toolButton(c, updateIcon, "检查管理器更新").Disabled(w.managerTask.busy()).OnClick(func() {
-				w.page = aboutPage
-				w.checkManager()
-			})
-		}
+		ui.Button(c.Key("settings"), "").Label("设置").Tooltip("设置").Padding(0).Justify(ui.Center).AlignItems(ui.Center).Size(36, 36).Radius(10).Background(launchPaper(c)).Children(func() {
+			ui.Icon(c, settingsIcon).Size(20, 20)
+		}).OnClick(func() { w.page = modelsPage })
 	})
 }
 
+func (w *window) modelSummary(c *ui.Context) {
+	if w.workspace.Running && w.saved.Model != "" {
+		ui.Text(c, "当前模型 · "+w.saved.Model).SingleLine().MaxWidth(480).Tooltip(w.saved.Model)
+		return
+	}
+	if p := w.activeChoice; p.Model != "" {
+		connectionStatus(c, w.checkLatency(p), p.Protocol+" · "+p.title())
+	} else if w.draft.Model != "" {
+		connectionStatus(c, w.catalogElapsed, w.draft.Model)
+	}
+}
+
 func (w *window) launchFooter(c *ui.Context, sp launchSpacing, custom bool) {
-	ui.Row(c).FillWidth().Shrink(0).Background(launchPaper(c)).Justify(ui.Center).Children(func() {
-		if w.launch != nil {
-			ui.Column(c.Key("launch-progress")).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(9).Children(func() { w.launch.view(c) })
-			return
+	blocked := w.launchBlock()
+	ui.Row(c).Gap(10).Padding(sp.gap, 0).Children(func() {
+		if w.backendRunning() && (custom || !w.appOpen()) {
+			w.stopButton(c, custom)
 		}
-		ui.Row(c).FillWidth().MaxWidth(940).Padding(sp.bar, sp.inset).Gap(10).Children(func() {
-			blocked := w.launchBlock()
-			detail := blocked
-			if detail == "" {
-				detail = "APP 和网页端共用后台，可同时使用"
-				if custom {
-					if w.backendRunning() {
-						detail = "APP 和网页端共用后台；自定义推理未启用"
-					} else {
-						detail = "可打开隔离工作区；自定义推理未启用"
-					}
-				}
-			}
-			w.launchMessage(c, detail)
-			if w.backendRunning() && (custom || !w.appOpen()) {
-				w.stopButton(c, custom)
-			}
-			if custom && w.workspace.Unknown {
-				iconButton(c.Key("workspace-refresh"), "刷新状态", reloadIcon, false).Height(35).
-					Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
-			}
-			w.launchButton(c, false, blocked != "")
-			w.launchButton(c, true, blocked != "" && !(custom && w.canVisitWorkspace()))
-		})
+		if custom && w.workspace.Unknown {
+			iconButton(c.Key("workspace-refresh"), "刷新状态", reloadIcon, false).Height(35).Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
+		}
+		w.launchButton(c, false, blocked != "")
+		w.launchButton(c, true, blocked != "" && !(custom && w.canVisitWorkspace()))
 	})
+	detail := blocked
+	if custom && detail == "" {
+		detail = "使用原有项目和历史记录"
+	}
+	if detail != "" || w.homeTask.notice != "" {
+		ui.Row(c).Gap(8).Children(func() { w.launchMessage(c, detail) })
+	}
 }
 
 var launcherPanelMotion = ui.ElementTransition{
@@ -359,14 +375,8 @@ func (w *window) launchBlock() string {
 
 func (w *window) launchStatus(c *ui.Context) {
 	t := c.Theme()
-	status, color := "未启动", t.TextMuted
+	status, color := "已安装", t.TextMuted
 	switch {
-	case w.launch != nil && w.ready && !w.backendRunning() && !w.appOpen():
-		status, color = "启动中", t.Accent
-	case w.appOpen():
-		status, color = "运行中", t.Success
-	case w.backendRunning():
-		status, color = "后台运行中", t.Success
 	case !w.ready:
 		status = "检测中"
 	case w.state.DetectedPath == "":
@@ -375,10 +385,19 @@ func (w *window) launchStatus(c *ui.Context) {
 		status, color = "待验证", t.Warning
 	case w.workspaceMode == localWorkspaceMode && w.workspace.Unknown:
 		status, color = "状态未知", t.Warning
+	case w.appOpen():
+		status, color = "运行中", t.Success
+	case w.backendRunning():
+		status, color = "后台运行中", t.Success
 	case w.workspaceMode == officialWorkspaceMode && w.otherRunning != "":
 		status, color = "其他版本运行中", t.Warning
 	}
-	ui.Badge(c.Key(status), status).Role(ui.RoleStatus).TextColor(color).Background(color.Alpha(.12)).Transition(launcherStatusMotion)
+	ui.Row(c).Gap(7).Children(func() {
+		ui.Text(c.Key(status), status).Role(ui.RoleStatus).TextColor(color).Transition(launcherStatusMotion)
+		if v := w.state.Installed.Version; v != "" {
+			ui.Text(c, "·  "+v).TextColor(t.TextMuted)
+		}
+	})
 }
 
 func (w *window) launchMessage(c *ui.Context, detail string) {
@@ -394,13 +413,13 @@ func (w *window) launchMessage(c *ui.Context, detail string) {
 	if w.homeTask.busy() {
 		ui.Spinner(c).Size(14, 14).Shrink(0)
 	}
-	ui.Text(c.Key("launcher-message"), detail).Role(ui.RoleStatus).TextColor(color).Grow(1).MinWidth(0).MaxLines(2).
+	ui.Text(c.Key("launcher-message"), detail).Role(ui.RoleStatus).TextColor(color).MinWidth(0).MaxLines(2).
 		Tooltip(detail).ContentTransition(launcherMessageMotion)
 }
 
 func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 	t, s := c.Theme(), w.state
-	compact := w.workspaceMode == localWorkspaceMode
+
 	installed := s.Installed.Version != ""
 	missing := w.ready && s.DetectedPath == ""
 	info := "正在检测本机应用…"
@@ -438,8 +457,13 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 		default:
 			info = w.feedErr.Error() + "。点「检查版本」重试。"
 		}
+	case w.feedArchived:
+		badge = "本地归档 " + s.Latest
+		if missing {
+			info = "官方更新源暂不可用，将从本地归档安装。"
+		}
 	case s.Available && installed && s.Latest != "":
-		badge, color = "有新版本 "+s.Latest, t.Accent
+		badge, color = "新版 "+s.Latest, t.Accent
 		if s.Running {
 			badge = "退出后可更新"
 		}
@@ -454,9 +478,9 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 		badge = "最新版 " + s.Latest
 	}
 	launchGroup(c).Padding(sp.pad, 18).Gap(sp.gap).Children(func() {
-		ui.Row(c).FillWidth().Gap(9).Children(func() {
+		ui.Row(c).FillWidth().Gap(7).Children(func() {
 			ui.Icon(c, packageIcon).FontSize(t.Rem(1.4)).TextColor(t.Accent)
-			ui.Text(c, "本机 Claude Science 版本").FontWeight(600).FontSize(t.Rem(1.1))
+			ui.Text(c, "本机版本").FontWeight(600).FontSize(t.Rem(1.1)).SingleLine().Shrink(0)
 			if installed {
 				if i := w.selectedBuild(); i >= 0 && len(w.builds) > 1 {
 					labels := w.buildLabels()
@@ -470,12 +494,13 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 					ui.Text(c, s.Installed.Version).FontWeight(650).Tooltip(s.DetectedPath)
 				}
 			} else if missing {
-				ui.Text(c, "未安装").TextColor(t.TextMuted)
+				ui.Text(c, "未安装").TextColor(t.TextMuted).SingleLine().Shrink(0)
 			}
 			if badge != "" {
 				ui.Text(c, badge).TextColor(color).MinWidth(0).SingleLine().FontSize(t.Rem(.94)).Tooltip(badge)
 			}
-			ui.Spacer(c)
+		})
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			iconButton(c.Key("check"), "检查版本", reloadIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.scanInstallations(w.path) })
 			ui.Button(c.Key("workspace-source"), "选择应用…").Disabled(w.homeTask.busy()).OnClick(w.pickOfficialApp)
 			if missing || installed && s.Available {
@@ -492,14 +517,13 @@ func (w *window) versionPanel(c *ui.Context, sp launchSpacing) {
 				})
 			}
 		})
-		if !compact || missing || w.feedErr != nil || w.state.backupVersion != "" && !s.Running {
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, info).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().TextColor(t.TextMuted).Tooltip(details)
-				if installed {
-					w.restoreButton(c)
-				}
-			})
-		}
+
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, info).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().TextColor(t.TextMuted).Tooltip(details)
+			if installed {
+				w.restoreButton(c)
+			}
+		})
 	})
 }
 func (w *window) restoreButton(c *ui.Context) {
@@ -550,11 +574,11 @@ func (w *window) launchButton(c *ui.Context, web, blocked bool) {
 		btn.DimDisabled(false).TextColor(c.Theme().Success).Background(c.Theme().Success.Alpha(.13)).
 			Tooltip("退出 APP 后可停止本地实例")
 	case resume:
-		btn.Tooltip("将已打开的工作区窗口带到前台")
+		btn.Tooltip("返回自定义模式窗口")
 	case web && w.workspaceMode == localWorkspaceMode && w.canVisitWorkspace():
-		btn.Tooltip("在浏览器中重新打开当前隔离工作区；未保存的首页更改保持不变")
+		btn.Tooltip("在浏览器中打开运行中的服务")
 	case web:
-		btn.Tooltip("使用系统默认浏览器打开工作区")
+		btn.Tooltip("使用系统默认浏览器打开 Claude Science")
 	}
 	btn.OnClick(func() { w.openEntry(w.workspaceMode, web) })
 }

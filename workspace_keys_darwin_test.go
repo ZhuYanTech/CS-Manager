@@ -62,6 +62,7 @@ func TestManagerKeyStorageUpgrade(t *testing.T) {
 		{5, workspaceBundleName, "", true, false},
 		{6, workspaceBundleName, "", true, false},
 		{7, workspaceBundleName, "", true, false},
+		{8, workspaceBundleName, "", true, false},
 		{runtimeRevision, workspaceBundleName, "", true, true},
 		{runtimeRevision + 1, workspaceBundleName, "", false, false},
 	} {
@@ -85,6 +86,11 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	if os.Getenv("CS_TEST_MANAGER_RESTART") != "1" {
 		t.Skip("requires installed signed 0.1.76 and native local service")
 	}
+	t.Run("Direct", func(t *testing.T) { testManagerRestart(t, false) })
+	t.Run("ManagerProvider", func(t *testing.T) { testManagerRestart(t, true) })
+}
+
+func testManagerRestart(t *testing.T, managed bool) {
 	root, err := os.MkdirTemp("/private/tmp", "csm-keys-")
 	if err != nil {
 		t.Fatal(err)
@@ -122,12 +128,21 @@ func TestManagerPrivateKeyColdRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(interrupt, 4*time.Minute)
 	defer cancel()
 	p := workspacePrefs{Base: provider.URL, Model: "test-local-model"}
+	if managed {
+		r := modelRoute{choice: modelPrefs{Protocol: chatGPTProtocol, Model: p.Model}, ids: []string{p.Model}}
+		var bridge *modelBridge
+		p, bridge, err = r.prepare(ctx, installedPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bridge.server.Close()
+	}
 	app, _, err := prepareWorkspace(ctx, installedPath(), p, func(detail string) { t.Log(detail) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := catalogs.Load(); n != 1 {
-		t.Fatalf("preparation made %d catalog requests, want one", n)
+	if n := catalogs.Load(); (!managed && n != 1) || (managed && n != 0) {
+		t.Fatalf("preparation made %d unexpected catalog requests", n)
 	}
 	data := filepath.Join(layout.home, ".claude-science")
 	key := filepath.Join(data, "encryption.key")

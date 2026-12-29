@@ -26,10 +26,15 @@ func TestLocalWorkspaceShowsActionsForCurrentModelCatalog(t *testing.T) {
 			t.Errorf("button %q: found=%t disabled=%t, want enabled=%t", label, ok, b.Disabled, enabled)
 		}
 	}
+	assertNoChat(t, screen)
+	openSettingsPane(t, screen, "本机服务")
 	check("获取模型", true)
+	backToLauncher(t, screen)
 	check("启动 APP", false)
 	check("启动网页端", false)
+	openSettingsPane(t, screen, "安装管理")
 	check("选择应用…", true)
+	backToLauncher(t, screen)
 	w.catalogBase = w.draft.Base
 	w.catalogModels = []string{"local-test-model"}
 	w.draft.Model = w.catalogModels[0]
@@ -40,7 +45,6 @@ func TestLocalWorkspaceShowsActionsForCurrentModelCatalog(t *testing.T) {
 	screen.Frame()
 	check("启动 APP", false)
 	check("启动网页端", false)
-
 }
 
 func TestWorkspaceSourcePickerSelectsApplicationBundle(t *testing.T) {
@@ -107,9 +111,12 @@ func TestSavedWorkspaceKeepsControlsReachableAtMinimumSize(t *testing.T) {
 		workspace: workspaceState{Configured: true, Running: true, Model: p.Model}}
 	screen := ui.NewTester(w.view, 690, 480)
 	screen.SetDark(true)
-	if !screen.HasText("服务地址") || !screen.HasText("API Key") || !screen.HasText("本机 Claude Science 版本") {
-		t.Fatal("saved connection fields must remain visible")
+	openSettingsPane(t, screen, "本机服务")
+	field, ok := screen.AccessByRole(ui.RoleTextField, "模型 ID")
+	if !ok || field.Value != p.Model || field.Offscreen || !screen.HasText("Base URL") || !screen.HasText("API Key") {
+		t.Fatal("saved connection fields must remain visible", field, screen.Texts())
 	}
+	backToLauncher(t, screen)
 	w.draft.Base = "http://127.0.0.1:3426"
 	screen.Frame()
 	if b, ok := screen.AccessByRole(ui.RoleButton, "启动 APP"); !ok || !b.Disabled {

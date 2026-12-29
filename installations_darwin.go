@@ -23,6 +23,10 @@ type macLauncher struct {
 	draft, saved   workspacePrefs
 	workspace      workspaceState
 	catalogModels  []string
+	catalogElapsed time.Duration
+	feedArchived   bool
+	activeChoice   modelPrefs
+	bridge         *modelBridge
 	catalogBase    string
 	workspaceMode  int
 	modelKey       sessionKey
@@ -37,7 +41,10 @@ type macLauncher struct {
 	generation     uint64
 }
 
-type workspacePrefs struct{ Base, Model, Source string }
+type workspacePrefs struct {
+	Base, Model, Source string
+	Provider            string `json:",omitempty"`
+}
 
 type workspaceState struct {
 	Configured, Running, Unknown bool
@@ -182,6 +189,7 @@ func (w *window) checkLatestOnOpen() {
 			}
 			w.feedPending, w.feedErr = false, err
 			if err == nil {
+				w.feedArchived = r.fromArchive
 				w.state.setLatestMacRelease(r.Version)
 			}
 		})
@@ -254,7 +262,7 @@ func (w *window) buildBlock() string {
 	}
 	if w.workspaceMode == localWorkspaceMode {
 		if w.state.Installed != pinnedSource() {
-			return fmt.Sprintf("自定义模型需要官方 %s，请切换版本", pinnedVersion)
+			return fmt.Sprintf("自定义模式需要官方 %s，请切换版本", pinnedVersion)
 		}
 	} else if w.otherRunning != "" {
 		return "其他版本正在运行，请切换到该版本或先退出"

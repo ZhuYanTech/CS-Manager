@@ -4,16 +4,21 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"strings"
+	"time"
 
+	"github.com/Cretu/CS-Manager/internal/localmodel"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	homePage   = "Claude Science"
-	modelsPage = "模型管理"
-	aboutPage  = "管理器更新"
+	homePage     = "Claude Science"
+	modelsPage   = "模型配置"
+	localPage    = "本机服务"
+	versionsPage = "安装管理"
+	aboutPage    = "管理器更新"
 )
 
 type window struct {
@@ -30,8 +35,13 @@ type window struct {
 	npmLatest, npmInstalled, npmStatus string
 	npmAvailable                       bool
 
-	library   modelLibrary
-	modelList ui.ListState
+	sourceTab    int
+	gateway      gatewaySource
+	checked      map[modelPrefs]time.Duration
+	sessionKeys  map[modelPrefs]localmodel.APIKey
+	subscription *subscriptionSource
+	library      modelLibrary
+	modelList    ui.ListState
 }
 
 type operation int
@@ -114,6 +124,8 @@ func navIcon(path string) *ui.SVG {
 }
 
 var (
+	backIcon    = navIcon("M20 12H4m7-7-7 7 7 7")
+	serviceIcon = navIcon("M3 5h18v10H3z M12 15v5m-5 0h10")
 	scienceIcon = navIcon("M19 5a10 10 0 1 0 0 14 M6 12h4l2-5 3 10 2-5h5")
 	modelsIcon  = navIcon("M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5")
 	updateIcon  = navIcon("M12 3v12 M7 10l5 5 5-5 M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3")
@@ -127,11 +139,20 @@ func (w *window) navigation(c *ui.Context) {
 	ui.Column(c).Width(180).FillHeight().Shrink(0).Background(t.Surface).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
 		ui.Text(c, "CS Manager").FontSize(18).Bold().Padding(24, 18, 12, 18)
 		if ui.Sidebar(c, &w.page, func() {
-			ui.SidebarItem(c, homePage, scienceIcon, homePage).Padding(9, 8)
+			if runtime.GOOS == "darwin" {
+				ui.SidebarItem(c, homePage, backIcon, "返回首页").Padding(9, 8)
+			} else {
+				ui.SidebarItem(c, homePage, scienceIcon, homePage).Padding(9, 8)
+			}
 			ui.SidebarItem(c, modelsPage, modelsIcon, modelsPage).Padding(9, 8)
+			if runtime.GOOS == "darwin" {
+				ui.SidebarItem(c, localPage, serviceIcon, localPage).Padding(9, 8)
+				ui.SidebarItem(c, versionsPage, scienceIcon, versionsPage).Padding(9, 8)
+			}
 			ui.SidebarItem(c, aboutPage, updateIcon, aboutPage).Padding(9, 8)
 		}).FillWidth().Grow(1).Gap(4).Label("导航").Changed() {
 			w.confirm = ""
+
 		}
 	})
 }
@@ -158,7 +179,7 @@ func (w *window) sidebarView(c *ui.Context) {
 
 func (w *window) pageBody(c *ui.Context) {
 	ui.Column(c.Key(w.page)).Grow(1).FillHeight().MinWidth(0).AlignItems(ui.Center).Children(func() {
-		if w.page == modelsPage && w.library.edit == nil && w.library.loadErr == nil {
+		if w.page == modelsPage && w.sourceTab == libraryTab && w.library.edit == nil && w.library.loadErr == nil {
 			ui.Column(c.Key("models")).Fill().MaxWidth(800).Padding(24, 24, 0).Gap(16).Children(func() { w.modelView(c) })
 			return
 		}

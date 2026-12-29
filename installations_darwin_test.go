@@ -95,13 +95,19 @@ func TestMissingInstallAndUpgradePrompt(t *testing.T) {
 	w := window{page: homePage, ready: true}
 	screen := ui.NewTester(w.view, 690, 448)
 	for _, name := range []string{"启动 APP", "启动网页端"} {
-		a, ok := screen.AccessByRole(ui.RoleButton, name)
-		if !ok || !a.Disabled {
+		_, ok := screen.AccessByRole(ui.RoleButton, name)
+		if ok {
 			t.Fatalf("offered %s without installation", name)
 		}
 	}
-	if a, ok := screen.AccessByRole(ui.RoleButton, "安装官方版"); !ok || a.Disabled {
+	if a, ok := screen.AccessByRole(ui.RoleButton, "一键安装"); !ok || a.Disabled {
 		t.Fatal("missing install action")
+	}
+	if err := screen.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Click(versionsPage); err != nil {
+		t.Fatal(err)
 	}
 	w.state = updateState{Installed: appIdentity{Official: true, Version: "0.1.75"}, DetectedPath: "/Applications/CS.app"}
 	w.state.setLatestMacRelease("0.1.76")

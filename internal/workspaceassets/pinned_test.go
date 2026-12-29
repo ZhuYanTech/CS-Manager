@@ -45,14 +45,14 @@ func TestPinnedOfficial(t *testing.T) {
 	}
 	entry := binary[jsStart:jsEnd]
 	checkEntry(t, entry)
-	// Golden hash of sorted published names and bytes from the 0.1.76 builder.
+	// Sorted 0.1.76 local-mode assets, including the native Blob download change.
 	hash := sha256.New()
 	names := slices.Sorted(maps.Keys(web))
 	for _, name := range names {
 		hash.Write([]byte(name))
 		hash.Write(web[name])
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "c74d24969bd1552111c08576fc3b4ca616916ea12d86fade3da627be294b6a2c" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "c8bfa5ac1b56753489d07e61eff20f4772e386476cfb19a8c6c05c79cfd74bae" {
 		t.Fatalf("unexpected SHA-256 for %d published web assets: %s", len(web), got)
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))
@@ -71,7 +71,7 @@ func TestPinnedOfficial(t *testing.T) {
 		}
 		t.Logf("syntax checked Bun and %d web scripts", scripts)
 		sources := make(map[string]string)
-		for _, script := range []string{indexScript} {
+		for _, script := range []string{indexScript, panelScript, projectScript, connectorScript} {
 			stem := strings.TrimSuffix(script, ".js")
 			for _, name := range names {
 				if strings.HasPrefix(name, "assets/"+stem+"-cs-local-") && strings.HasSuffix(name, ".js") {
@@ -96,10 +96,6 @@ func TestPinnedOfficial(t *testing.T) {
 func checkEntry(t *testing.T, entry []byte) {
 	t.Helper()
 	for _, marker := range []string{
-		`function U2(e,t){if(!t)throw new hk("This build requires signing in with your Claude account. API keys are not supported.");if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
-		`async function Vln(e,t){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
-		`async function _$i(e,t){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
-		`async executeRequest(e){if(process.env.CS_LOCAL_MODE==="1")csRelease.denyCustomRoute();`,
 		`function dbo(e,t=csRelease.fileKeysOnly(e)?null:Yfl(`,
 		`return g(y);csRelease.requireFreshKeys(e);if(t){`,
 		`e.post("/api/preferences/choose-folder",{preHandler:mN},csRelease.pickFolder)`,
@@ -133,7 +129,7 @@ func checkEntry(t *testing.T, entry []byte) {
 	}
 	hash.Write([]byte("`"))
 	hash.Write(bytes.TrimRight(suffix, " "))
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "ac707e7e413b9d783bac955bd52819983cfcdfe9f6f898817a960ed66d97f7cf" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "8f41c62cb3740b0e50a23b65937a928b0d62882db62774cee9ae908f1f57501a" {
 		t.Fatalf("unexpected normalized entry SHA-256: %s", got)
 	}
 }
