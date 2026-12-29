@@ -2,12 +2,23 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag (vX.Y.Z)
+        required: true
+        type: string
+      sha256:
+        description: Independently verified SHA-256 of the npm tarball
+        required: true
+        type: string
 permissions: {}
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name == 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -42,3 +53,33 @@ jobs:
           files=(CS-Manager-darwin-arm64.zip cs-manager-linux-x64 cs-manager-win32-x64.exe "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz")
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+  publish-existing:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify the published release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA256: ${{ inputs.sha256 }}
+        shell: bash
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          file="zhuyan-tech-cs-manager-${TAG#v}.tgz"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          printf '%s  %s\n' "$SHA256" "$file" | sha256sum --check -
+          tar -xOzf "$file" package/package.json |
+            jq -e --arg version "${TAG#v}" '.name == "@zhuyan-tech/cs-manager" and .version == $version and .repository.url == "git+https://github.com/ZhuYanTech/CS-Manager.git"'
+          echo "TARBALL=$file" >> "$GITHUB_ENV"
+      - name: Publish verified archive with OIDC
+        # This workflow verifies an existing build and cannot attest to its origin.
+        env:
+          NPM_CONFIG_PROVENANCE: 'false'
+        run: npm publish "$TARBALL" --ignore-scripts --access public --registry=https://registry.npmjs.org

@@ -117,3 +117,5 @@ macOS 应用位于 `dist/CS Manager.app`。Windows、Linux 可执行文件和 ma
 两处版本号 `VERSION` 和 `npm/package.json` 都为 `1.5.4` 时，对应发布标签为 `v1.5.4`。推送标签后，发布工作流复用 CI。打包步骤会检查标签与两处版本号一致。CI 通过后，GitHub Release 会附上三个平台的程序、npm 安装包及 `SHA256SUMS`。另一个任务会将同一份 `zhuyan-tech-cs-manager-1.5.4.tgz` 发布到 npm。
 
 npm 发布使用 OIDC。包维护者需为 `@zhuyan-tech/cs-manager` 配置 GitHub Actions 受信发布者，指定仓库 `ZhuYanTech/CS-Manager` 和工作流文件 `release.yml`。授权后，后续符合版本规则的标签即可触发自动发布。
+
+若 GitHub Release 已包含经过验证的安装包，且 npm 尚未发布该版本，可从 `main` 手动运行 Release 工作流。填写发布标签和从受信构建独立取得的 npm 安装包 SHA-256。工作流核对文件、包名、版本及仓库后通过 OIDC 补发，不会重新构建或修改标签。
