@@ -100,6 +100,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
       - shell: bash
         run: |
-          npm install --global --offline --no-audit --no-fund ./cretu-cs-manager-*.tgz
+          npm install --global --ignore-scripts --offline --no-audit --no-fund ./zhuyan-tech-cs-manager-*.tgz
           version=$(cs-manager --version | tr -d '\r')
-          test -n "$version" && test -f "cretu-cs-manager-$version.tgz"
+          test -n "$version" && test -f "zhuyan-tech-cs-manager-$version.tgz"

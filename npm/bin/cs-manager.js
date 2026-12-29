@@ -118,6 +118,7 @@ function update(npm, env) {
   let latest;
   try { latest = JSON.parse(output); }
   catch { throw new Error('npm 返回了无法识别的版本。'); }
+  if (latest === '0.0.0-stage') throw new Error('npm 尚未提供此包，当前版本可继续使用。');
   if (!newer(latest, version) || !newer(latest, readPackageVersion())) {
     console.log('当前已安装同版本或更高版本。');
     return;

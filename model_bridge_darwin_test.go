@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Cretu/CS-Manager/internal/chatgpt"
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/chatgpt"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 func TestOriginalWorkspaceOnlyUsesSelectedCatalog(t *testing.T) {

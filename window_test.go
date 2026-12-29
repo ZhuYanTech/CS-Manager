@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )

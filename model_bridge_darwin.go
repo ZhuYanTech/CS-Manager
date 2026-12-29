@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
-	"github.com/Cretu/CS-Manager/internal/magpie"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/magpie"
 )
 
 // The original workspace only needs a model endpoint. For anything other than

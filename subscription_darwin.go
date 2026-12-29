@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/Cretu/CS-Manager/internal/chatgpt"
+	"github.com/ZhuYanTech/CS-Manager/internal/chatgpt"
 )
 
 func chatGPTApps() []string {

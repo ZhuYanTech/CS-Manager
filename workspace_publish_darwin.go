@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 func archiveBuild(builds, candidateParent, prefix string) (string, error) {

@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
-	"github.com/Cretu/CS-Manager/internal/workspaceassets"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/workspaceassets"
 )
 
 const pinnedVersion = "0.1.76"

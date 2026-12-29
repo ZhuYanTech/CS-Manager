@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 const DefaultBase = "http://127.0.0.1:3425/v1"

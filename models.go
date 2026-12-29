@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 const (

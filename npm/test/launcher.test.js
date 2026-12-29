@@ -23,7 +23,7 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
   for (const launch of launches) assert.equal(launch.stdout.trim(), version);
   const cache = path.join(work, 'Library/Caches/com.cretu.cs-manager.npm');
   const modules = execFileSync('npm', ['root', '--global'], options).trim();
-  const installed = path.join(modules, '@cretu/cs-manager');
+  const installed = path.join(modules, '@zhuyan-tech/cs-manager');
   const zip = path.join(installed, 'assets/CS-Manager-darwin-arm64.zip');
   const archive = fs.readFileSync(zip);
   const cacheKey = data => version + '-' + createHash('sha256').update(data).digest('hex');
@@ -49,17 +49,19 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
 case "$1" in
   root) printf '%s\n' "$GLOBAL_MODULES";;
   view)
+    [ "$2" = "@zhuyan-tech/cs-manager@latest" ] || exit 1
     if [ "$RELEASE" = E404 ]; then echo 'npm error code E404' >&2; exit 1; fi
     printf '"%s"\n' "$RELEASE";;
   install)
     printf '%s\n' "$CS_MANAGER_NPM_MANAGED" "$@" > "$LOG"
-    printf '{"name":"@cretu/cs-manager","version":"%s"}\n' "$RELEASE" > "$GLOBAL_MODULES/@cretu/cs-manager/package.json";;
+    printf '{"name":"@zhuyan-tech/cs-manager","version":"%s"}\n' "$RELEASE" > "$GLOBAL_MODULES/@zhuyan-tech/cs-manager/package.json";;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
   const isolated = release => ({ ...options, env: { ...env, PATH: `${work}:${env.PATH}`, GLOBAL_MODULES: modules, CS_MANAGER_NPM_MANAGED: '1', RELEASE: release, LOG: log } });
   await assert.rejects(execute(path.join(pkg, 'bin/cs-manager.js'), ['update'], isolated('999.0.0')), /requires a global npm installation/);
   await assert.rejects(execute(bin, ['self-update'], isolated('E404')), /npm 尚未提供此包/);
+  await assert.rejects(execute(bin, ['self-update'], isolated('0.0.0-stage')), /npm 尚未提供此包/);
   await assert.rejects(execute(bin, ['update'], isolated('x.y.z')), /无法确认/);
   for (const release of ['0.0.1', version]) {
     assert.match(execFileSync(bin, ['update'], isolated(release)), /同版本或更高版本/);
@@ -67,6 +69,6 @@ esac
   assert.equal(fs.existsSync(log), false);
   assert.match(execFileSync(bin, ['self-update'], isolated('999.0.0')), /已安装 CS Manager 999.0.0/);
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [
-    '1', 'install', '--global', '--ignore-scripts', '--registry=https://registry.npmjs.org', '@cretu/cs-manager@999.0.0'
+    '1', 'install', '--global', '--ignore-scripts', '--registry=https://registry.npmjs.org', '@zhuyan-tech/cs-manager@999.0.0'
   ]);
 });

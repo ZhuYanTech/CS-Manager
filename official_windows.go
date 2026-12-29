@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/wsl"
+	"github.com/ZhuYanTech/CS-Manager/internal/wsl"
 	"golang.org/x/sys/windows"
 )
 

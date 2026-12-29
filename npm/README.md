@@ -4,17 +4,25 @@ CS Manager detects and manages Claude Science installations. The npm launcher re
 
 ## Install
 
-When the package is available on the public registry, run the following commands.
+For a new global installation, run the following commands once the package is available on the public registry.
 
 ```sh
-npm install --global @cretu/cs-manager
+npm install --global --ignore-scripts @zhuyan-tech/cs-manager
+cs-manager --version
 cs-manager
 ```
 
-If npm reports E404, keep using your current version or install a trusted local tarball. The offline command below uses an example version. Substitute the filename of the tarball you have.
+If npm reports E404, keep using your current version or install a trusted local tarball. You can also download a standalone app from [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases). npm updates leave standalone apps untouched.
+
+### Migrate an old global installation
+
+If you installed `@cretu/cs-manager` globally from a local tarball, switch packages once. The GitHub release of v1.5.3 had no corresponding public npm release under that name. The old launcher checks only the old package name.
+
+Keep the old tarball for rollback. In an empty directory, run `npm pack @zhuyan-tech/cs-manager@1.5.4 --ignore-scripts` or copy a trusted new tarball into the directory. **Wait until you have the new file before uninstalling the old package.** Quit CS Manager from the menu bar or tray. Both packages provide the same `cs-manager` command, so remove the old package first. For a new offline installation, skip the uninstall command. Adjust the filename for your version.
 
 ```sh
-npm install --global --offline --ignore-scripts ./cretu-cs-manager-1.5.3.tgz
+npm uninstall --global --ignore-scripts @cretu/cs-manager
+npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.5.4.tgz
 cs-manager --version
 ```
 
@@ -59,10 +67,10 @@ The original file is 207,663,498 bytes with SHA-256 `c264e5fd446bd4783864f5041c5
 - `cs-manager launch` opens the official macOS application. `cs-manager launch-local` opens the local web interface. Use `cs-manager start` and `cs-manager stop` for the official background service on macOS or Linux.
 - `cs-manager self-update` or `cs-manager update` updates a global npm installation of CS Manager. It checks the public registry, skips older or equal versions, and installs the exact newer version with lifecycle scripts disabled. Arguments such as `update <version>` go to the Claude Science CLI handler. After a manager update, quit CS Manager from the menu bar or tray and run `cs-manager` again. Closing the window alone can leave the previous process running.
 
-The launcher sets `CS_MANAGER_NPM_MANAGED=1` for the app only when its package directory matches `@cretu/cs-manager` under the global module directory reported by the `npm` on `PATH`. It clears any inherited value on other launches. Local installs, `npx`, and linked source checkouts can run the app. To change their version, use the installation method that created them.
+The launcher sets `CS_MANAGER_NPM_MANAGED=1` for the app only when its package directory matches `@zhuyan-tech/cs-manager` under the global module directory reported by the `npm` on `PATH`. It clears any inherited value on other launches. Local installs, `npx`, and linked source checkouts can run the app. To change their version, use the installation method that created them.
 
 The npm package includes all three platform builds. Linux and Windows launch the bundled executable directly. On macOS, the CLI extracts the signed app on first launch under `~/Library/Caches/com.cretu.cs-manager.npm/<version>-<archive-sha256>` using a private staging directory and an atomic rename. It verifies the macOS code signature before installing the cache entry and before executing the app. If a cached signature fails verification, quit the app and remove the affected cache directory to extract a fresh copy on the next launch.
 
 ## Publishing
 
-From the repository root, `make package` builds and signs `dist/CS Manager.app` and archives it with `ditto --keepParent`. Set `VERSION` and `npm/package.json` to the same version. Configure npm trusted publishing for GitHub Actions with owner `Cretu`, repository `CS-Manager`, and workflow filename `release.yml`. Pushing a matching `v<version>` tag runs CI, publishes the packed tarball with OIDC, and attaches the same macOS ZIP, Linux binary, Windows executable, and `SHA256SUMS` to the GitHub Release.
+From the repository root, `make package` builds and signs `dist/CS Manager.app` and archives it with `ditto --keepParent`. Set `VERSION` and `npm/package.json` to the same version. Configure npm trusted publishing for `@zhuyan-tech/cs-manager` with GitHub Actions owner `ZhuYanTech`, repository `CS-Manager`, and workflow filename `release.yml`. Pushing a matching `v<version>` tag runs CI. Once CI passes, separate jobs publish the tarball to npm using OIDC and attach the same tarball, macOS ZIP, Linux binary, Windows executable, and `SHA256SUMS` to the GitHub Release.

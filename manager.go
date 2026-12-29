@@ -18,7 +18,7 @@ import (
 //go:embed VERSION
 var buildVersion string
 
-const npmPackage = "@cretu/cs-manager"
+const npmPackage = "@zhuyan-tech/cs-manager"
 
 func npmCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
@@ -77,10 +77,16 @@ func npmVersion(ctx context.Context) (string, error) {
 		return "", npmFailure(ctx, b, err)
 	}
 	var v string
-	if json.Unmarshal(b, &v) != nil || !npmRelease.MatchString(v) {
-		return "", errors.New("npm 返回了无法识别的版本。")
+	if json.Unmarshal(b, &v) == nil {
+		// npm reserves this placeholder until a new package's first release.
+		if v == "0.0.0-stage" {
+			return "", errNPMUnpublished
+		}
+		if npmRelease.MatchString(v) {
+			return v, nil
+		}
 	}
-	return v, nil
+	return "", errors.New("npm 返回了无法识别的版本。")
 }
 
 // A running app may be older than the global installation, particularly

@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/chatgpt"
-	"github.com/Cretu/CS-Manager/internal/magpie"
+	"github.com/ZhuYanTech/CS-Manager/internal/chatgpt"
+	"github.com/ZhuYanTech/CS-Manager/internal/magpie"
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/plugins/automation"
 )

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/linuxcs"
-	"github.com/Cretu/CS-Manager/internal/linuxrelease"
+	"github.com/ZhuYanTech/CS-Manager/internal/linuxcs"
+	"github.com/ZhuYanTech/CS-Manager/internal/linuxrelease"
 	"golang.org/x/sys/unix"
 )
 

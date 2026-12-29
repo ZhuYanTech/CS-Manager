@@ -69,12 +69,29 @@ API Key 和网关密钥只保留在内存中。关闭窗口后管理器可能继
 
 ## 安装和更新 CS Manager
 
-可直接使用桌面应用。使用 npm 启动器需安装与目标平台架构相符的 Node.js 20 或更高版本。若 npm 提示尚未提供此包，当前版本可继续使用。已有可信的本地安装包时，将下方示例文件名换成实际版本，即可离线安装管理器。
+可从 [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) 下载独立桌面应用。若希望通过 npm 更新管理器，请安装与目标平台架构相符的 Node.js 20 或更高版本。新用户可在 npm 包上线后运行以下命令。
 
 ```sh
-npm install --global --offline --ignore-scripts ./cretu-cs-manager-1.5.3.tgz
+npm install --global --ignore-scripts @zhuyan-tech/cs-manager
+cs-manager --version
+cs-manager
+```
+
+### 从旧版离线包迁移
+
+仅通过旧版 `.tgz` 全局安装了 `@cretu/cs-manager` 的用户需要手动迁移一次。GitHub 上的 v1.5.3 未以旧包名在 npm 正式发布，旧启动器的 `self-update` 也不会切换包名。
+
+先保留旧安装包，在空目录中运行 `npm pack @zhuyan-tech/cs-manager@1.5.4 --ignore-scripts`，或将可信的新版安装包复制到本机。**确认新安装包已就绪后**，从菜单栏或托盘完全退出 CS Manager。两个包共用 `cs-manager` 命令，请在安装包所在目录依次运行以下命令。如果尚未取得新包，请继续使用旧版。
+
+```sh
+npm uninstall --global --ignore-scripts @cretu/cs-manager
+npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.5.4.tgz
 cs-manager --version
 ```
+
+首次离线安装时跳过卸载步骤，并按实际版本替换文件名。
+
+### 后续更新
 
 Mac 点齿轮 →「管理器更新」，Windows 和 Linux 从侧栏进入「管理器更新」。在这里可查询 npm 版本，点击「通过 npm 更新」安装已核对的新版全局包。全局安装也可运行 `cs-manager self-update`。更新后请从菜单栏或托盘完全退出管理器，再运行 `cs-manager`。单独下载的桌面应用不会被 npm 替换。详见 [npm 启动器说明](npm/README.md)。
 
@@ -97,6 +114,6 @@ macOS 应用位于 `dist/CS Manager.app`。Windows、Linux 可执行文件和 ma
 
 需要 macOS 桌面或指定官方应用的测试可按[本机复测步骤](docs/local-workspace.md#在本机复测)单独运行。`CS_TEST_FRESH_INSTALL=1` 启用空目录安装测试，`CS_TEST_OFFICIAL_UPGRADE_FROM` 指定用于升级与恢复演练的旧官方原包。
 
-两处版本号 `VERSION` 和 `npm/package.json` 都为 `1.5.3` 时，对应发布标签为 `v1.5.3`。推送标签后，发布工作流复用 CI。打包步骤会检查标签与两处版本号一致。CI 通过后，两个独立任务分别将三个平台的下载文件和 `SHA256SUMS` 附到 GitHub Release，并将同一次构建的 `cretu-cs-manager-1.5.3.tgz` 发布到 npm。
+两处版本号 `VERSION` 和 `npm/package.json` 都为 `1.5.4` 时，对应发布标签为 `v1.5.4`。推送标签后，发布工作流复用 CI。打包步骤会检查标签与两处版本号一致。CI 通过后，GitHub Release 会附上三个平台的程序、npm 安装包及 `SHA256SUMS`。另一个任务会将同一份 `zhuyan-tech-cs-manager-1.5.4.tgz` 发布到 npm。
 
-npm 发布使用 OIDC。包维护者需在 `@cretu/cs-manager` 的受信发布者设置中指定 GitHub 仓库 `Cretu/CS-Manager` 和工作流 `release.yml`。发布完成后，可用 `npm install -g @cretu/cs-manager` 安装，用 `cs-manager self-update` 更新。
+npm 发布使用 OIDC。包维护者需为 `@zhuyan-tech/cs-manager` 配置 GitHub Actions 受信发布者，指定仓库 `ZhuYanTech/CS-Manager` 和工作流文件 `release.yml`。授权后，后续符合版本规则的标签即可触发自动发布。

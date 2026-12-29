@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 const gatewayStatus = `{"name":"magpie","version":"0.1.7941","apis":["/v1/chat/completions","/v1/responses"]}`

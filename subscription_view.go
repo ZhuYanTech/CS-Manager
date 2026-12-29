@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/chatgpt"
+	"github.com/ZhuYanTech/CS-Manager/internal/chatgpt"
 	"github.com/egoist/mygo/ui"
 )
 

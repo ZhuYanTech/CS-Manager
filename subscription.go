@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/chatgpt"
-	"github.com/Cretu/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/chatgpt"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
 )
 
 type subscriptionSource struct {

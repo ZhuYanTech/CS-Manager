@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -34,7 +35,7 @@ func mockNPM(dir string, args []string) int {
 	switch {
 	case slices.Equal(args, []string{"root", "--global"}):
 		fmt.Println(dir)
-	case slices.Equal(args, []string{"view", "@cretu/cs-manager@latest", "version", "--json", "--registry=https://registry.npmjs.org"}):
+	case slices.Equal(args, []string{"view", "@zhuyan-tech/cs-manager@latest", "version", "--json", "--registry=https://registry.npmjs.org"}):
 		switch v := os.Getenv("MOCK_NPM_RELEASE"); v {
 		case "stdout":
 			fmt.Println(`{"error":{"code":"E404"}}`)
@@ -61,12 +62,26 @@ func mockNPM(dir string, args []string) int {
 }
 
 func writeMockPackage(dir, version string) error {
-	pkg := filepath.Join(dir, "@cretu", "cs-manager")
+	pkg := filepath.Join(dir, npmPackage)
 	if err := os.MkdirAll(pkg, 0700); err != nil {
 		return err
 	}
-	data := fmt.Sprintf(`{"name":"@cretu/cs-manager","version":%q}`, version)
+	data := fmt.Sprintf(`{"name":%q,"version":%q}`, npmPackage, version)
 	return os.WriteFile(filepath.Join(pkg, "package.json"), []byte(data), 0600)
+}
+
+func TestManagerNPMPackageName(t *testing.T) {
+	data, err := os.ReadFile("npm/package.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg struct{ Name string }
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Name != npmPackage {
+		t.Fatalf("npm/package.json names %q, updater targets %q", pkg.Name, npmPackage)
+	}
 }
 
 func TestManagerNPM(t *testing.T) {
@@ -108,12 +123,12 @@ func TestManagerNPM(t *testing.T) {
 		t.Fatalf("missing global package: %q, %v", got, err)
 	}
 
-	for _, stream := range []string{"stdout", "stderr"} {
-		t.Run("unpublished-"+stream, func(t *testing.T) {
-			t.Setenv("MOCK_NPM_RELEASE", stream)
+	for _, response := range []string{"stdout", "stderr", "0.0.0-stage"} {
+		t.Run("unpublished-"+response, func(t *testing.T) {
+			t.Setenv("MOCK_NPM_RELEASE", response)
 			_, err := npmVersion(t.Context())
 			if !errors.Is(err, errNPMUnpublished) {
-				t.Fatalf("expected E404, got %v", err)
+				t.Fatalf("expected unpublished package, got %v", err)
 			}
 			w := window{npmAvailable: true, npmLatest: latest}
 			done, err := w.managerCheckError(err)
@@ -164,7 +179,7 @@ func TestManagerNPM(t *testing.T) {
 		if err := upgradeManager(t.Context(), latest); err != nil {
 			t.Fatal(err)
 		}
-		want := "install\n--global\n--ignore-scripts\n--registry=https://registry.npmjs.org\n@cretu/cs-manager@" + latest
+		want := "install\n--global\n--ignore-scripts\n--registry=https://registry.npmjs.org\n@zhuyan-tech/cs-manager@" + latest
 		if got, err := os.ReadFile(log); err != nil || string(got) != want {
 			t.Fatalf("unexpected install arguments: %q, %v", got, err)
 		}

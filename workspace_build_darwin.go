@@ -13,8 +13,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Cretu/CS-Manager/internal/localmodel"
-	"github.com/Cretu/CS-Manager/internal/workspaceassets"
+	"github.com/ZhuYanTech/CS-Manager/internal/localmodel"
+	"github.com/ZhuYanTech/CS-Manager/internal/workspaceassets"
 )
 
 // The CLI loads these two modules itself. The browser receives the picker as

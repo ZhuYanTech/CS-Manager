@@ -1,4 +1,4 @@
-module github.com/Cretu/CS-Manager
+module github.com/ZhuYanTech/CS-Manager
 
 go 1.27.3
 
