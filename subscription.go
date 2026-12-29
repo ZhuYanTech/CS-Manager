@@ -80,7 +80,7 @@ func (w *window) refreshSubscription(initial bool) {
 		defer cancel()
 		start := time.Now()
 		catalog, err := s.scan(ctx)
-		elapsed := time.Since(start)
+		elapsed := catalogLatency(time.Since(start))
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}

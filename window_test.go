@@ -52,6 +52,15 @@ func assertCatalogStatus(t *testing.T, s *ui.Tester, elapsed time.Duration) {
 	}
 }
 
+func TestCatalogLatencyWithinOneClockTick(t *testing.T) {
+	elapsed := catalogLatency(0)
+	if elapsed <= 0 || elapsed >= time.Millisecond || catalogLatency(5*time.Millisecond) != 5*time.Millisecond {
+		t.Fatal("a completed read must be distinct from an unchecked connection")
+	}
+	screen := ui.NewTester(func(c *ui.Context) { connectionStatus(c, elapsed, "已获取模型") }, 500, 80)
+	assertCatalogStatus(t, screen, elapsed)
+}
+
 func BenchmarkModelLibraryFrame(b *testing.B) {
 	for _, count := range []int{20, 1000} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {

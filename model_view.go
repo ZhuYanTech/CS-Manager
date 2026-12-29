@@ -25,7 +25,7 @@ func (w *window) discover() {
 		if err != nil {
 			return nil, err
 		}
-		elapsed := time.Since(start)
+		elapsed := catalogLatency(time.Since(start))
 		return func() {
 			e.ids, e.elapsed = ids, elapsed
 			if p, err := e.normalized(); err == nil && slices.Contains(ids, p.Model) && e.index >= 0 && p == w.library.items[e.index] && w.sessionKeys[p] == key {

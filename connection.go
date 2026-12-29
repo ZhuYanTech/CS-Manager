@@ -8,6 +8,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Zero means no successful check. On coarse clocks a complete catalog read
+// can fit into one tick, which the UI should report as "<1 ms".
+func catalogLatency(elapsed time.Duration) time.Duration {
+	return max(elapsed, time.Nanosecond)
+}
+
 // Connection feedback describes a successful catalog read, never an inference.
 func connectionDot(c *ui.Context) {
 	ui.Box(c).Size(9, 9).Radius(5).Shrink(0).Background(ui.Hex("#16A34A")).Label("模型目录可用")

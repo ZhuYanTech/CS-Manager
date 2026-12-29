@@ -64,7 +64,7 @@ func (w *window) scanGateway(automatic bool) {
 		if err == nil {
 			ids, err = key.ProviderCatalog(ctx, gateway.Base, localmodel.OpenAI)
 		}
-		elapsed := time.Since(start)
+		elapsed := catalogLatency(time.Since(start))
 		return func() {
 			g.cancel = nil
 			if gateway.Base != "" {

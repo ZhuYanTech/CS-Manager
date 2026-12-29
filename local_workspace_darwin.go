@@ -102,7 +102,7 @@ func (w *window) fetchWorkspaceModels(requested string) {
 		}
 		start := time.Now()
 		ids, err := key.CustomCatalog(ctx, base)
-		elapsed := time.Since(start)
+		elapsed := catalogLatency(time.Since(start))
 		if err != nil {
 			return func() { w.catalogModels, w.catalogBase, w.draft.Model = nil, "", "" }, err
 		}
@@ -258,7 +258,7 @@ func (w *window) doLocalWorkspace(browser bool) {
 		ctx := context.Background()
 		started := time.Now()
 		p, bridge, err := route.prepare(ctx, source)
-		elapsed := time.Since(started)
+		elapsed := catalogLatency(time.Since(started))
 		if err != nil {
 			return func() {
 				if route.manual {
