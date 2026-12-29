@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
   publish:
     needs: build
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
@@ -28,7 +28,7 @@ jobs:
         run: npm publish "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz" --registry=https://registry.npmjs.org --access public --ignore-scripts
   release:
     needs: build
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -40,5 +40,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           files=(CS-Manager-darwin-arm64.zip cs-manager-linux-x64 cs-manager-win32-x64.exe "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz")
-          shasum -a 256 "${files[@]}" > SHA256SUMS
+          sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
