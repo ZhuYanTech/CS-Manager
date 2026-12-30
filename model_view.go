@@ -229,7 +229,7 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 	if e.index >= 0 {
 		label = "编辑 API"
 	}
-	ui.Column(c.Key("model-form")).FillWidth().Gap(7).Children(func() {
+	ui.Column(c.Key("model-form")).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, label).FontSize(14).Bold()
 		row := func(name string, fields func()) {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
