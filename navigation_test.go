@@ -28,35 +28,40 @@ func TestNavigationSwitchAndRetarget(t *testing.T) {
 			}
 		}
 	}
-	// Sample the clear inset above the labels as the highlight passes the
-	// middle tab, including a change of direction before the slide completes.
-	luminance := func(label string) uint8 {
+	// Sample the clear inset above the labels. Compare tabs in the same
+	// frame because the track and surface colors change with the page.
+	brightness := func(label string) int {
 		b, _ := s.AccessByRole(ui.RoleRadio, label)
-		return s.Image().RGBAAt(int(b.Bounds.X+b.Bounds.W/2), int(b.Bounds.Y+3)).R
+		p := s.Image().RGBAAt(int(b.Bounds.X+b.Bounds.W/2), int(b.Bounds.Y+3))
+		return (int(p.R) + int(p.G) + int(p.B)) / 3
 	}
-	rest := luminance("自定义模式")
+	assertHighlight := func(label, other1, other2 string) {
+		t.Helper()
+		got, left, right := brightness(label), brightness(other1), brightness(other2)
+		if got <= max(left, right)+8 {
+			t.Fatalf("expected highlight on %s: %d vs %s=%d, %s=%d", label, got, other1, left, other2, right)
+		}
+	}
+	assertHighlight("原生模式", "自定义模式", "系统配置")
 	selectTab("系统配置")
 	if w.workspaceMode != officialWorkspaceMode || !s.HasText("模型配置") || s.HasText("跟随系统") {
 		t.Fatal("settings must leave launch state intact and hide appearance")
 	}
 	s.Advance(125 * time.Millisecond)
-	if luminance("自定义模式") <= rest+8 {
-		t.Fatal("highlight did not pass the center segment")
-	}
+	assertHighlight("自定义模式", "原生模式", "系统配置")
 	selectTab("原生模式")
 	s.Advance(50 * time.Millisecond)
 	selectTab("自定义模式")
 	s.Advance(40 * time.Millisecond)
 	selectTab("系统配置")
 	s.Advance(time.Second)
-	if w.workspaceMode != localWorkspaceMode || w.page != modelsPage || s.FramePending() || luminance("系统配置") <= luminance("自定义模式") {
+	if w.workspaceMode != localWorkspaceMode || w.page != modelsPage || s.FramePending() {
 		t.Fatalf("navigation did not settle on settings with the custom mode preserved: %v", s.Texts())
 	}
+	assertHighlight("系统配置", "原生模式", "自定义模式")
 	s.SetPreferences(ui.Preferences{ReduceMotion: true})
 	selectTab("原生模式")
-	if luminance("原生模式") <= luminance("系统配置") {
-		t.Fatal("reduced motion should snap to the new selection")
-	}
+	assertHighlight("原生模式", "自定义模式", "系统配置")
 }
 
 func TestNavigationDuringJobs(t *testing.T) {
