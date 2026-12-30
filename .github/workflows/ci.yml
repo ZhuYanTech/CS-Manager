@@ -15,6 +15,10 @@ on:
       package:
         type: boolean
         default: false
+      prebuilt_ref:
+        description: Tagged commit for an already verified macOS build supplied by Release
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -23,11 +27,12 @@ concurrency:
 
 jobs:
   macos:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.prebuilt_ref
     permissions:
       contents: read
       actions: read
-    runs-on: macos-15
+    # Keep the arm64 check below. A retry can use a different hosted image.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.prebuilt_ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -118,7 +124,9 @@ jobs:
           Write-Output "Detected WSL state $($state.wslStage)"
 
   packaged:
-    if: inputs.package
+    if: >-
+      !cancelled() && inputs.package &&
+      (needs.macos.result == 'success' || (inputs.prebuilt_ref && needs.macos.result == 'skipped'))
     needs: macos
     strategy:
       fail-fast: false

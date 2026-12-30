@@ -5,15 +5,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing GitHub Release tag (vX.Y.Z)
+        description: Existing release or recovery draft tag (vX.Y.Z)
         required: true
         type: string
       npm_only:
         description: Build a standalone npm distribution from main for this existing release
         type: boolean
         default: false
+      from_draft:
+        description: Recover a locally tested macOS arm64 build from a draft when hosted Macs are unavailable
+        type: boolean
+        default: false
       sha256:
-        description: SHA-256 of the existing GitHub release tarball
+        description: SHA-256 from the trusted build of the release or draft tarball
         required: true
         type: string
 permissions:
@@ -32,6 +36,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      prebuilt_ref: ${{ steps.source.outputs.prebuilt_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,9 +45,11 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - name: Require a versioned commit from main
+        id: source
         env:
           SHA256: ${{ inputs.sha256 }}
           NPM_ONLY: ${{ inputs.npm_only }}
+          FROM_DRAFT: ${{ inputs.from_draft }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -56,6 +64,11 @@ jobs:
           test "v$(git show "$commit:VERSION")" = "$TAG"
           git show "$commit:npm/package.json" |
             jq -e --arg version "${TAG#v}" '.name == "@zhuyan-tech/cs-manager" and .version == $version'
+          if [[ "$FROM_DRAFT" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$NPM_ONLY" != true ]]
+            bash .github/scripts/recover-draft.sh "$commit"
+            echo "prebuilt_ref=$commit" >> "$GITHUB_OUTPUT"
+          fi
           if [[ "$NPM_ONLY" == true ]]; then
             test "v$(cat VERSION)" = "$TAG"
             git merge-base --is-ancestor "$commit" HEAD
@@ -64,10 +77,19 @@ jobs:
               '.draft == false and any(.assets[]; .name == $name and .digest == $digest)'
           fi
           node .github/scripts/npm-release.mjs check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.from_draft
+        with:
+          name: cs-manager-package
+          path: ${{ runner.temp }}/recovery/*.tgz
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
 
   build:
     needs: preflight
-    if: github.event_name == 'push' || inputs.npm_only
+    if: github.event_name == 'push' || inputs.npm_only || inputs.from_draft
     permissions:
       contents: read
       actions: read
@@ -75,6 +97,7 @@ jobs:
     with:
       package: true
       tag: ${{ inputs.tag || github.ref_name }}
+      prebuilt_ref: ${{ needs.preflight.outputs.prebuilt_ref }}
 
   release:
     needs: build
@@ -93,7 +116,13 @@ jobs:
           name: cs-manager-package
           path: ${{ runner.temp }}
       - name: Reject conflicts with any previously published npm archive
-        run: node .github/scripts/npm-release.mjs check-archive
+        env:
+          DRAFT_SHA256: ${{ inputs.from_draft && inputs.sha256 || '' }}
+        run: |
+          if [[ -n "$DRAFT_SHA256" ]]; then
+            echo "$DRAFT_SHA256  $RUNNER_TEMP/zhuyan-tech-cs-manager-${TAG#v}.tgz" | sha256sum -c -
+          fi
+          node .github/scripts/npm-release.mjs check-archive
       - name: Record the tested npm-only archive without replacing GitHub assets
         if: inputs.npm_only
         id: npm_asset
@@ -111,7 +140,8 @@ jobs:
     needs: [preflight, release]
     if: >-
       !cancelled() && needs.preflight.result == 'success' &&
-      (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.npm_only))
+      (needs.release.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && !inputs.npm_only && !inputs.from_draft))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:

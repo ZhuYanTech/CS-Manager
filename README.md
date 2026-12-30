@@ -146,8 +146,16 @@ Claude Science 分片由独立的 `@zhuyan-tech/cs-runtime` 包保存，详见[�
 
 ### 发布失败时
 
-优先在原运行中选择 **Re-run failed jobs**。同一次运行重试会复用已上传的安装包，保留期为 30 天。工作流补传缺失的文件，跳过摘要相同的版本。摘要冲突或版本回退时会停止，请核对原构建记录。
+优先在原运行中选择 **Re-run failed jobs**。新工作流首次使用 `macos-26`，重试改用 `macos-15`，两者都检查 ARM64 架构。重跑旧标签仍沿用原工作流。同一次运行重试会复用已上传的安装包，保留期为 30 天。工作流补传缺失的文件，跳过摘要相同的版本。摘要冲突或版本回退时会停止，请核对原构建记录。
 
 若 GitHub Release 已公开，可从 `main` 手动运行 Release，提供标签和从受信构建独立取得的 `.tgz` SHA-256。此路径校验并使用原包，按需补发、验证或完成 `latest` 切换，无需重新打标签。
 
 只有同一版本需要单独构建 npm 发行包时才勾选 `npm_only`。此时仍需提供现有 GitHub Release 整包的 SHA-256，工作流会核对公开文件和版本，再从 `main` 构建并测试轻量包。此操作保留原标签和全部 GitHub 附件，无法覆盖 npm 已发布的版本。
+
+### 托管 Mac 长时间无法分配时
+
+仅在原发布已结束、没有可复用的构建产物且尚未公开发布时使用以下方式。先确认失败原因是执行器不可用。若测试报错，应先修复测试或代码。
+
+1. 在可信的 Apple Silicon Mac 上，从待发布标签导出干净源码。运行 `make test`、`make package` 和 `(cd npm && npm pack --pack-destination ..)`。设置 `CS_MANAGER_TARBALL` 为生成的 `.tgz` 绝对路径，运行 `node --test npm/test/*.test.js`。通过后用 `shasum -a 256` 记录该文件的摘要。
+2. 使用已有标签创建同名 GitHub Release 草稿，附上对应的更新说明，只上传上一步的 `.tgz`。保持草稿状态。
+3. 在 `main` 手动运行 Release，传入标签和本地计算的 SHA-256，勾选 `from_draft`，不要勾选 `npm_only`。工作流核对草稿摘要、标签中的包清单、说明和启动脚本，运行 Windows 和 Linux 原生测试及离线安装，再补齐并校验附件。通过后自动公开 GitHub Release 并按原流程发布 npm。此路径不声明安装包由托管执行器构建。
