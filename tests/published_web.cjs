@@ -29,6 +29,35 @@ function evaluate(source, bindings) {
   return runInNewContext(source, bindings, {timeout: 1000});
 }
 
+test('structure and alignment viewers accept the bundled scripts and reject changed bytes', async () => {
+  const {webcrypto} = require('node:crypto');
+  const {brotliDecompressSync} = require('node:zlib');
+  const msa = assets[Object.keys(assets).find(name => name.startsWith('MSAPreview-'))];
+  const refs = [...(index + '\n' + msa).matchAll(/"(vendor\/[^"]+\.js)",\w+="(sha384-[A-Za-z0-9+/=]+)"/g)];
+  assert.deepEqual(refs.map(m => m[1]).sort(), [
+    'vendor/3Dmol-2.5.4.min.js', 'vendor/nightingale-msa-5.6.0.js', 'vendor/structureHost-2.js',
+  ]);
+  // Exercise Science's actual verifier offline, including its original pins.
+  const baseURI = 'https://offline.invalid/';
+  let responseBytes;
+  const verify = evaluate(between(index, 'async function Wpe(', 'const i_n=') + '\nWpe', {
+    kcn: 30000, crypto: webcrypto, btoa, TextDecoder, AbortSignal, URL, document: {baseURI},
+    fetch: async url => {
+      assert.equal(url, baseURI + responseBytes.name);
+      return new Response(responseBytes.body, {headers: {'Content-Type': 'text/javascript'}});
+    },
+  });
+  for (const [, name, digest] of refs) {
+    const script = assets[name];
+    const unpacked = brotliDecompressSync(Buffer.from(assets[name + '.br'], 'base64'));
+    assert.deepEqual(unpacked, Buffer.from(script));
+    responseBytes = {name, body: unpacked};
+    assert.equal(await verify(name, digest), script);
+    responseBytes = {name, body: script + ' '};
+    await assert.rejects(verify(name, digest), /integrity check failed/);
+  }
+});
+
 test('folder picker waits for explicit confirmation and never browses an ungranted path', async () => {
   const state = [], requests = [], grants = [];
   let cursor, result = {path: '/Volumes/Data/实验 A'}, closed = false;
@@ -191,3 +220,5 @@ test('all pinned artifact downloads use authenticated fetch and Blob URLs', () =
   assert.ok(index.includes('async downloadArtifactToFile'));
   assert.ok(index.includes('async downloadVersionToFile'));
 });
+
+require('./download_paths.cjs')(index, {between, evaluate, jsx});

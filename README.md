@@ -37,7 +37,9 @@ Linux 图形界面需要桌面会话及 GTK 3 运行库。无图形会话也能�
 
 - **自定义 API** 选择 API 类型，填写 Base URL 和需要的 API Key，点击「获取模型」。支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。远程接口要求 HTTPS，本机回环地址可用 HTTP。
 - **Magpie** 启动本机网关后点「自动检测」。默认地址为 `http://127.0.0.1:3425/v1`。按需填写网关密钥后获取模型。
-- **ChatGPT** Mac 版校验本机官方应用及其内置 Codex，读取已有的 ChatGPT 登录、模型列表和可用的套餐、额度信息。套餐以账号返回的信息为准。ChatGPT 通过本机 Codex 返回文本和工具请求，工具由 Claude Science 审批及执行。
+- **ChatGPT** Mac 版校验本机官方应用及其内置 Codex，读取已有的 ChatGPT 登录、模型列表和可用的套餐、额度信息。套餐以账号返回的信息为准。ChatGPT 通过本机 Codex 接收文字和图片，工具由 Claude Science 审批及执行。
+
+选用支持图片输入的模型后，发送给模型的内容可包含上传的图片和工具生成的图表。使用远程模型时，这些图片也会发给所选服务。绿色圆点只表示模型目录可访问。详见[图片与文档](docs/local-workspace.md#图片与文档)。
 
 支持 Anthropic Messages 且无需密钥的本机服务（含兼容的 Magpie 网关）沿用 1.4.4 的直连方式。其他来源通过 CS Manager 内存中的适配器接入原项目，使用本机私有套接字通信。使用这类来源时请保持管理器运行。完全退出管理器后，需重新填写所需的密钥并重启自定义后台。工具能否使用取决于协议和模型。
 
@@ -114,7 +116,7 @@ macOS 应用位于 `dist/CS Manager.app`。Windows、Linux 可执行文件和 ma
 
 需要 macOS 桌面或指定官方应用的测试可按[本机复测步骤](docs/local-workspace.md#在本机复测)单独运行。`CS_TEST_FRESH_INSTALL=1` 启用空目录安装测试，`CS_TEST_OFFICIAL_UPGRADE_FROM` 指定用于升级与恢复演练的旧官方原包。
 
-两处版本号 `VERSION` 和 `npm/package.json` 都为 `1.5.4` 时，对应发布标签为 `v1.5.4`。推送标签后，发布工作流复用 CI。打包步骤会检查标签与两处版本号一致。CI 通过后，GitHub Release 会附上三个平台的程序、npm 安装包及 `SHA256SUMS`。另一个任务会将同一份 `zhuyan-tech-cs-manager-1.5.4.tgz` 发布到 npm。
+例如，`VERSION` 和 `npm/package.json` 都为 `1.5.5` 时，对应发布标签为 `v1.5.5`。推送标签后，发布工作流复用 CI。打包步骤会检查标签与两处版本号一致。CI 通过后，GitHub Release 会附上三个平台的程序、npm 安装包及 `SHA256SUMS`。另一个任务会将同一份 `zhuyan-tech-cs-manager-1.5.5.tgz` 发布到 npm。
 
 npm 发布使用 OIDC。包维护者需为 `@zhuyan-tech/cs-manager` 配置 GitHub Actions 受信发布者，指定仓库 `ZhuYanTech/CS-Manager` 和工作流文件 `release.yml`。授权后，后续符合版本规则的标签即可触发自动发布。
 

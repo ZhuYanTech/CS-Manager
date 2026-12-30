@@ -144,15 +144,22 @@ func workspaceDownloadOrigin(raw string) string {
 // on the main thread. Each window owns its pending destinations. WebKit may
 // ask twice for the same path before the first file exists on disk.
 type workspaceDownloads struct {
+	manager                    *window
 	origin, downloads, staging string
 	pending                    map[string]string
-	reserved                   map[string]bool
+	reserved                   map[string]bool // includes destinations being published
+	closed                     bool
+	link                       func(string, string) error
 	reveal                     func(string)
 	failed, unsupported        func()
 	post                       func(func())
 }
 
 func (d *workspaceDownloads) start(e *mygo.DownloadEvent) {
+	if d.closed {
+		e.PreventDefault()
+		return
+	}
 	// Workspace artifacts are Blob downloads. MyGo v0.10.0 exposes only a
 	// WKDownload's original URL, not every redirect; refusing ordinary HTTP(S)
 	// downloads keeps a same-origin attachment from redirecting elsewhere.
@@ -210,24 +217,28 @@ func (d *workspaceDownloads) done(result *mygo.Download) {
 		return
 	}
 	delete(d.pending, result.Path)
-	delete(d.reserved, destination)
 	if result.Err != nil {
+		delete(d.reserved, destination)
 		_ = os.Remove(result.Path)
 		d.failed() // Native error descriptions can contain the entire URL.
 		return
 	}
-	// WKDownloadDelegate calls this on the UI actor. Publishing may copy and
-	// sync a large file when the destination filesystem has no hard links, so
-	// complete it off the UI thread and marshal only feedback back to the window.
-	go func(stage, destination string) {
+	// Publishing can copy and sync a large file. Keep the destination reserved
+	// and block normal quit until the worker has finished and cleaned up.
+	d.manager.publishingDownloads++
+	go func(stage string) {
 		path, err := d.publish(stage, destination)
-		if err != nil {
-			_ = os.Remove(stage)
-			d.post(d.failed)
-			return
-		}
-		d.post(func() { d.reveal(path) })
-	}(result.Path, destination)
+		d.post(func() {
+			delete(d.reserved, destination)
+			d.removeClosedStaging()
+			d.manager.publishingDownloads--
+			if err != nil {
+				d.failed()
+				return
+			}
+			d.reveal(path)
+		})
+	}(result.Path)
 }
 
 func pathInside(root, path string) bool {
@@ -259,20 +270,17 @@ func (d *workspaceDownloads) reserve(path string) (string, error) {
 	}
 }
 
-var linkWorkspaceDownload = os.Link
-
 func (d *workspaceDownloads) publish(stage, destination string) (string, error) {
+	defer os.Remove(stage)
 	base := destination
 	for n := 2; ; n++ {
-		if err := linkWorkspaceDownload(stage, destination); err == nil {
-			_ = os.Remove(stage)
+		if err := d.link(stage, destination); err == nil {
 			return destination, nil
 		} else if errors.Is(err, fs.ErrExist) {
 			destination = numberedDownloadPath(base, n)
 			continue
 		}
 		if err := copyWorkspaceDownload(stage, destination); err == nil {
-			_ = os.Remove(stage)
 			return destination, nil
 		} else if errors.Is(err, fs.ErrExist) {
 			destination = numberedDownloadPath(base, n)
@@ -353,10 +361,22 @@ func copyWorkspaceQuarantine(source, destination string) error {
 }
 
 func (d *workspaceDownloads) close() {
-	for stage := range d.pending {
-		_ = os.Remove(stage)
+	if d.closed {
+		return
 	}
-	if d.staging != "" {
+	d.closed = true
+	for stage, destination := range d.pending {
+		_ = os.Remove(stage)
+		delete(d.reserved, destination)
+	}
+	clear(d.pending)
+	d.removeClosedStaging()
+}
+
+func (d *workspaceDownloads) removeClosedStaging() {
+	// Only workers own reservations after close. Each removes its own file.
+	// Never recursively delete unexpected files inside Downloads.
+	if d.closed && len(d.reserved) == 0 && d.staging != "" {
 		_ = os.Remove(d.staging)
 	}
 }
@@ -389,8 +409,9 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 	})
 	downloadRoot, _ := mygo.App.Path(mygo.PathDownloads)
 	downloads := workspaceDownloads{
-		origin: origin, downloads: downloadRoot,
-		pending: make(map[string]string), reserved: make(map[string]bool), reveal: revealWorkspaceDownload, post: w.post,
+		manager: w, origin: origin, downloads: downloadRoot,
+		pending: make(map[string]string), reserved: make(map[string]bool),
+		link: os.Link, reveal: revealWorkspaceDownload, post: mygo.RunOnMain,
 		unsupported: func() {
 			if w.win != nil && !w.win.IsDestroyed() {
 				w.homeTask.notice = "原生窗口只保存本工作区生成的产物；普通链接请在网页端打开。"

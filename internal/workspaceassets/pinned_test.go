@@ -45,14 +45,14 @@ func TestPinnedOfficial(t *testing.T) {
 	}
 	entry := binary[jsStart:jsEnd]
 	checkEntry(t, entry)
-	// Sorted 0.1.76 local-mode assets, including the native Blob download change.
+	// Sorted 0.1.76 local-mode assets, including the unmodified vendor files.
 	hash := sha256.New()
 	names := slices.Sorted(maps.Keys(web))
 	for _, name := range names {
 		hash.Write([]byte(name))
 		hash.Write(web[name])
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "c8bfa5ac1b56753489d07e61eff20f4772e386476cfb19a8c6c05c79cfd74bae" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "f90c9e52641aabfe44da1b86046f99b50bf1743a729cc4f99d167355935af46a" {
 		t.Fatalf("unexpected SHA-256 for %d published web assets: %s", len(web), got)
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))
@@ -71,7 +71,7 @@ func TestPinnedOfficial(t *testing.T) {
 		}
 		t.Logf("syntax checked Bun and %d web scripts", scripts)
 		sources := make(map[string]string)
-		for _, script := range []string{indexScript, panelScript, projectScript, connectorScript} {
+		for _, script := range []string{indexScript, panelScript, projectScript, connectorScript, "MSAPreview-ekriz73l.js"} {
 			stem := strings.TrimSuffix(script, ".js")
 			for _, name := range names {
 				if strings.HasPrefix(name, "assets/"+stem+"-cs-local-") && strings.HasSuffix(name, ".js") {
@@ -83,6 +83,12 @@ func TestPinnedOfficial(t *testing.T) {
 			}
 			if sources[stem] == "" {
 				t.Fatalf("missing published script for %s", stem)
+			}
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, "vendor/") && strings.HasSuffix(name, ".js") {
+				sources[name] = string(web[name])
+				sources[name+".br"] = base64.StdEncoding.EncodeToString(web[name+".br"])
 			}
 		}
 		input, err := json.Marshal(sources)

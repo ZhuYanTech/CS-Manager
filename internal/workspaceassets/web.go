@@ -56,20 +56,49 @@ func webFiles(data, picker []byte) (map[string][]byte, error) {
 		}
 		web[key] = []byte(text)
 	}
-	// WKDownload exposes only an anchor's initial URL, so the native window
-	// cannot safely follow ordinary HTTP downloads. Force this private web build
-	// through its authenticated fetch + Blob branch; the window then accepts only
-	// same-origin Blob URLs and keeps redirect handling inside fetch.
 	key := "assets/" + indexScript
-	text, err := rewrite(string(web[key]), edit{
-		`static canAnchorDownload(){if(hI())return!1;const t=ku();if(t===""||t.startsWith("/")&&!t.startsWith("//"))return!0;try{return new URL(t).origin===window.location.origin}catch{return!1}}`,
-		`static canAnchorDownload(){return!1}`,
-	})
+	text, err := applyNativeDownloads(string(web[key]))
 	if err != nil {
 		return nil, err
 	}
 	web[key] = []byte(text)
 	return relabel(web)
+}
+
+// WKDownload exposes only the initial URL. Fetch private files under the
+// workspace origin without following redirects, then hand off a Blob URL.
+func applyNativeDownloads(text string) (string, error) {
+	const oldFetch = `credentials:"include",headers:ns()`
+	const privateOptions = `mode:"same-origin",redirect:"error",credentials:"include"`
+	const privateFetch = privateOptions + `,headers:ns()`
+	const artifactFetch = `:this.getArtifactUrl(t),s=await fetch(r,{`
+	const versionFetch = `:this.getVersionUrl(t),s=await fetch(r,{`
+	const sessionBundleFetch = `Yv(s);return}const o=await fetch(s,{`
+	const bundleFetch = `if(Zl.canAnchorDownload()){await this.anchorAuthPreflight(),Yv(n);return}const r=await fetch(n,{`
+	const scriptBundleFetch = "ls(`/artifacts/${He(t)}/script-bundle`);" + bundleFetch
+	const skillBundleFetch = "ls(`/skills/catalog/${He(t)}/download`);" + bundleFetch
+	const bundlePost = `body:JSON.stringify(t),`
+	const bundleEnd = `});if(ri(s),!s.ok){`
+	const imageAction = `a.jsx("a",{href:u,...c.sha256?{target:"_blank",rel:"noreferrer"}:{download:nK(c.filename)},className:"text-accent-000 hover:underline",children:c.sha256?"Open file ↗":"Save file"})`
+	const saveImage = `c.sha256?a.jsx("a",{href:u,target:"_blank",rel:"noreferrer",className:"text-accent-000 hover:underline",children:"Open file ↗"}):` +
+		`a.jsx("button",{type:"button",className:"text-accent-000 hover:underline",children:"Save file",onClick:async event=>{` +
+		`event.stopPropagation();` +
+		`try{const response=await fetch(u,{` + privateFetch + `});ri(response);` +
+		`if(!response.ok){Eu("Couldn’t save the file (HTTP "+response.status+"). Check that the file is still available and try again.");return}` +
+		`dx(await response.blob(),c.filename)` +
+		`}catch{Eu("Couldn’t save the file. Check that the workspace is running and try again.")}}})`
+	return rewrite(text,
+		edit{`static canAnchorDownload(){if(hI())return!1;const t=ku();if(t===""||t.startsWith("/")&&!t.startsWith("//"))return!0;try{return new URL(t).origin===window.location.origin}catch{return!1}}`,
+			`static canAnchorDownload(){return!1}`},
+		edit{artifactFetch + oldFetch, artifactFetch + privateFetch},
+		edit{versionFetch + oldFetch, versionFetch + privateFetch},
+		edit{sessionBundleFetch + oldFetch, sessionBundleFetch + privateFetch},
+		edit{scriptBundleFetch + oldFetch, scriptBundleFetch + privateFetch},
+		edit{skillBundleFetch + oldFetch, skillBundleFetch + privateFetch},
+		// Retain El's CSRF handling for this POST.
+		edit{bundlePost + `credentials:"include"` + bundleEnd, bundlePost + privateOptions + bundleEnd},
+		edit{imageAction, saveImage},
+	)
 }
 
 // Only the pre-grant dialog changes. Existing grants still use the native

@@ -94,3 +94,24 @@ func TestRelabel(t *testing.T) {
 		t.Fatal("accepted ambiguous basenames")
 	}
 }
+
+func TestRelabelPreservesViewerAssets(t *testing.T) {
+	const viewer = "vendor/structureHost-2.js"
+	const code = "// structureHost-2.js\n/* main.js, structureHost-2.js.LICENSE.txt */"
+	const ref = `"vendor/structureHost-2.js","sha384-original"`
+	got, err := relabel(map[string][]byte{
+		viewer:              []byte(code),
+		viewer + ".br":      []byte("compressed"),
+		"assets/main.js":    []byte(ref),
+		"assets/main.js.br": []byte("stale"),
+		"index.html":        []byte("assets/main.js"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := string(got["index.html"])
+	if len(got) != 4 || main == "assets/main.js" || string(got[main]) != ref ||
+		string(got[viewer]) != code || string(got[viewer+".br"]) != "compressed" {
+		t.Fatal("changed pinned vendor script, its URL or compressed copy, or failed to relabel app JS")
+	}
+}

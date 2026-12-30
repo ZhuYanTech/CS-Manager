@@ -197,11 +197,11 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	var revealed []string
 	failures, unsupported := 0, 0
-	published := make(chan struct{}, 1)
-	d := workspaceDownloads{origin: "http://localhost:4321", downloads: dir, staging: staging,
+	updates := make(chan func(), 1)
+	d := workspaceDownloads{manager: new(window), link: os.Link, origin: "http://localhost:4321", downloads: dir, staging: staging,
 		pending: make(map[string]string), reserved: make(map[string]bool),
 		reveal: func(path string) { revealed = append(revealed, path) }, failed: func() { failures++ },
-		unsupported: func() { unsupported++ }, post: func(done func()) { done(); published <- struct{}{} }}
+		unsupported: func() { unsupported++ }, post: func(done func()) { updates <- done }}
 	url := d.origin + "/artifact?nonce=private"
 	start := func(raw, path string, allow bool) string {
 		t.Helper()
@@ -233,11 +233,7 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	d.done(&mygo.Download{URL: url, Path: stage2, Err: errors.New(url)})
 	d.done(&mygo.Download{URL: url, Path: stage1})
-	select {
-	case <-published:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out publishing downloaded artifact")
-	}
+	waitForDownloadEvent(t, updates)()
 	if failures != 4 || unsupported != 5 || len(revealed) != 1 || filepath.Base(revealed[0]) != "result (2).txt" || len(d.pending) != 0 {
 		t.Fatalf("unexpected result: failures=%d unsupported=%d revealed=%v pending=%v", failures, unsupported, revealed, d.pending)
 	}
@@ -246,6 +242,132 @@ func TestWorkspaceDownloadCallbacks(t *testing.T) {
 	}
 	if got, err := os.ReadFile(revealed[0]); err != nil || string(got) != "one" {
 		t.Fatal("published bytes differ")
+	}
+}
+
+func waitForDownloadEvent[T any](t *testing.T, events <-chan T) T {
+	t.Helper()
+	select {
+	case event := <-events:
+		return event
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for download worker")
+		var zero T
+		return zero
+	}
+}
+
+func TestWorkspaceDownloadCloseDuringPublication(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "artifact.txt")
+	missing := filepath.Join(dir, "missing", "artifact.txt")
+	w := new(window)
+	updates := make(chan func(), 2)
+	started := make(chan struct{}, 2)
+	releaseSuccess, releaseFailure := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		for _, release := range []chan struct{}{releaseSuccess, releaseFailure} {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}
+	})
+	var revealed []string
+	failures := 0
+	d := workspaceDownloads{
+		manager: w, origin: "http://localhost:4321", downloads: dir,
+		pending: make(map[string]string), reserved: make(map[string]bool),
+		link: func(stage, target string) error {
+			started <- struct{}{}
+			if target == missing {
+				<-releaseFailure
+			} else {
+				<-releaseSuccess
+			}
+			return os.Link(stage, target)
+		},
+		reveal: func(path string) { revealed = append(revealed, path) },
+		failed: func() { failures++ }, post: func(update func()) { updates <- update },
+	}
+	start := func(destination string) string {
+		t.Helper()
+		e := mygo.DownloadEvent{URL: "blob:" + d.origin + "/artifact", Path: destination}
+		d.start(&e)
+		if e.DefaultPrevented() {
+			t.Fatal("download was rejected")
+		}
+		if err := os.WriteFile(e.Path, []byte("artifact"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return e.Path
+	}
+	absent := func(path string) {
+		t.Helper()
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %q to be removed, got %v", path, err)
+		}
+	}
+	checkArtifact := func(path string) {
+		t.Helper()
+		if data, err := os.ReadFile(path); err != nil || string(data) != "artifact" {
+			t.Fatalf("artifact %q: got %q, %v", path, data, err)
+		}
+	}
+
+	success := start(first)
+	failure := start(missing)
+	if w.blocksClose() {
+		t.Fatal("pending WebKit downloads blocked quit")
+	}
+	d.done(&mygo.Download{Path: success})
+	d.done(&mygo.Download{Path: failure})
+	waitForDownloadEvent(t, started)
+	waitForDownloadEvent(t, started)
+	if !w.blocksClose() {
+		t.Fatal("publishing workers did not block quit")
+	}
+	pending := start(first)
+	if got := d.pending[pending]; got != numberedDownloadPath(first, 2) {
+		t.Fatalf("download reused a publishing worker's destination: %q", got)
+	}
+
+	d.close()
+	d.done(&mygo.Download{Path: pending})
+	late := mygo.DownloadEvent{URL: "blob:" + d.origin + "/late", Path: first}
+	d.start(&late)
+	if !late.DefaultPrevented() {
+		t.Fatal("closed workspace accepted a new download")
+	}
+	absent(pending)
+	absent(first)
+	checkArtifact(success)
+	checkArtifact(failure)
+	if len(d.pending) != 0 || len(d.reserved) != 2 || !w.blocksClose() {
+		t.Fatal("workspace close did not preserve only the publishing jobs")
+	}
+
+	close(releaseSuccess)
+	waitForDownloadEvent(t, updates)()
+	checkArtifact(first)
+	checkArtifact(failure)
+	absent(success)
+	if !w.blocksClose() || d.reserved[first] || !d.reserved[missing] {
+		t.Fatal("successful publication did not release only its own job")
+	}
+
+	close(releaseFailure)
+	finish := waitForDownloadEvent(t, updates)
+	absent(failure)
+	absent(missing)
+	if !w.blocksClose() {
+		t.Fatal("quit was allowed before closed staging could be cleaned up")
+	}
+	finish()
+	absent(d.staging)
+	if w.blocksClose() || len(d.reserved) != 0 || failures != 1 || len(revealed) != 1 || revealed[0] != first {
+		t.Fatalf("unexpected completion state: quit blocked=%t, reserved=%v, failures=%d, revealed=%v", w.blocksClose(), d.reserved, failures, revealed)
 	}
 }
 
@@ -264,6 +386,25 @@ func TestWorkspaceDownloadCreatesStagingOnDemand(t *testing.T) {
 	}
 }
 
+func TestWorkspaceDownloadClosePreservesUnrelatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	stage := filepath.Join(dir, "artifact.part")
+	other := filepath.Join(dir, "unrelated.txt")
+	for _, name := range []string{stage, other} {
+		if err := os.WriteFile(name, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := workspaceDownloads{staging: dir, pending: map[string]string{stage: "artifact.txt"}}
+	d.close()
+	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pending download was not removed: %v", err)
+	}
+	if data, err := os.ReadFile(other); err != nil || string(data) != "fixture" {
+		t.Fatalf("unrelated file changed: %q %v", data, err)
+	}
+}
+
 func TestWorkspaceDownloadCopiesWithoutHardLinks(t *testing.T) {
 	dir := t.TempDir()
 	stage := filepath.Join(dir, "stage.part")
@@ -275,19 +416,14 @@ func TestWorkspaceDownloadCopiesWithoutHardLinks(t *testing.T) {
 	if err := unix.Setxattr(stage, "com.apple.quarantine", []byte(quarantine), 0); err != nil {
 		t.Fatal(err)
 	}
-	originalLink := linkWorkspaceDownload
-	insertedCollision := false
-	linkWorkspaceDownload = func(_, target string) error {
-		if target == destination && !insertedCollision {
-			insertedCollision = true
+	d := workspaceDownloads{link: func(_, target string) error {
+		if target == destination {
 			if err := os.WriteFile(destination, []byte("existing"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return unix.ENOTSUP
-	}
-	t.Cleanup(func() { linkWorkspaceDownload = originalLink })
-	d := workspaceDownloads{}
+	}}
 	published, err := d.publish(stage, destination)
 	if err != nil || published != numberedDownloadPath(destination, 2) {
 		t.Fatalf("copy fallback failed: path=%q err=%v", published, err)

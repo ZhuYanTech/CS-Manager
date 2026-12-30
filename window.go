@@ -28,6 +28,7 @@ type window struct {
 	page, confirm, toast             string
 	homeTask, modelTask, managerTask activity
 	refreshMenu                      func()
+	publishingDownloads              int
 
 	path                               string
 	state                              updateState
@@ -101,7 +102,8 @@ func (a *activity) feedback(c *ui.Context) {
 }
 
 func (w *window) blocksClose() bool {
-	return w.homeTask.operation == changing || w.managerTask.operation == changing || w.modelTask.operation == changing
+	return w.publishingDownloads > 0 || w.homeTask.operation == changing ||
+		w.managerTask.operation == changing || w.modelTask.operation == changing
 }
 
 // The last button is the default when pressing Enter. Escape always cancels.

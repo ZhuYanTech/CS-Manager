@@ -10,11 +10,12 @@ import (
 	"unicode/utf8"
 )
 
-// Message is one plain-text conversation item. The workspace folds its
-// system context and tool history into text for the subscription callback.
+// Images are supplied separately to the CLI. Content keeps their numbered
+// positions in the transcript, including within tool results.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string       `json:"role"`
+	Content string       `json:"content"`
+	Images  []Attachment `json:"-"`
 }
 
 var (
@@ -22,27 +23,27 @@ var (
 	errIncomplete = errors.New("模型回复未完成，请缩短问题后重试。")
 )
 
-// ValidateHistory bounds the explicit conversation sent to a text provider.
+// ValidateHistory bounds the explicit conversation sent to the subscription.
 // The callback accepts user and assistant roles only.
 func ValidateHistory(history []Message) error {
 	if len(history) == 0 || history[len(history)-1].Role != "user" {
-		return errors.New("请先输入问题。")
+		return inputError("缺少需要模型处理的用户消息或工具结果。")
 	}
 	// The byte limit alone would allow a million tiny message objects.
 	if len(history) > 4096 {
-		return errors.New("对话条数过多，请新建对话。")
+		return inputError("对话条数过多，请新建对话。")
 	}
 	total := 0
 	for _, m := range history {
 		if !utf8.ValidString(m.Content) {
-			return errors.New("消息包含无效的文本编码。")
+			return inputError("消息包含无效的文本编码。")
 		}
 		if m.Role != "user" && m.Role != "assistant" || strings.TrimSpace(m.Content) == "" {
-			return errors.New("对话中包含空消息或不支持的角色。")
+			return inputError("对话中包含空消息或不支持的角色。")
 		}
 		total += len(m.Content)
 		if total > maxBody {
-			return errors.New("对话超过 1 MiB，请新建对话或缩短内容。")
+			return inputError("对话文本超过 1 MiB，请新建对话或缩短内容。")
 		}
 	}
 	return nil

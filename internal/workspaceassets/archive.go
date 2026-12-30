@@ -55,6 +55,11 @@ func unpackWeb(data []byte) (map[string][]byte, error) {
 }
 
 func mutable(name string) bool {
+	// Science verifies vendor scripts against pinned SHA-384 values before
+	// loading them. Even the self-references in their comments must survive.
+	if strings.HasPrefix(name, "vendor/") {
+		return false
+	}
 	switch path.Ext(name) {
 	case ".js", ".mjs", ".html", ".css", ".json", ".webmanifest":
 		return true
@@ -90,7 +95,9 @@ func relabel(web map[string][]byte) (map[string][]byte, error) {
 				return nil, fmt.Errorf("Web 脚本文件名重复 %q", base)
 			}
 			basenames[base] = true
-			pairs = append(pairs, base, strings.TrimSuffix(base, ".js")+suffix)
+			if mutable(name) {
+				pairs = append(pairs, base, strings.TrimSuffix(base, ".js")+suffix)
+			}
 		}
 	}
 	replace := strings.NewReplacer(pairs...)
@@ -98,9 +105,9 @@ func relabel(web map[string][]byte) (map[string][]byte, error) {
 	for name, content := range web {
 		if mutable(name) {
 			content = []byte(replace.Replace(string(content)))
-		}
-		if strings.HasSuffix(name, ".js") {
-			name = strings.TrimSuffix(name, ".js") + suffix
+			if strings.HasSuffix(name, ".js") {
+				name = strings.TrimSuffix(name, ".js") + suffix
+			}
 		}
 		output[name] = content
 	}

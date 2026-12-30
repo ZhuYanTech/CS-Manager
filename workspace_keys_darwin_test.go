@@ -63,6 +63,8 @@ func TestManagerKeyStorageUpgrade(t *testing.T) {
 		{6, workspaceBundleName, "", true, false},
 		{7, workspaceBundleName, "", true, false},
 		{8, workspaceBundleName, "", true, false},
+		{9, workspaceBundleName, "", true, false},
+		{10, workspaceBundleName, "", true, false},
 		{runtimeRevision, workspaceBundleName, "", true, true},
 		{runtimeRevision + 1, workspaceBundleName, "", false, false},
 	} {

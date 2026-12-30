@@ -41,11 +41,10 @@ type workspaceInput struct {
 type wsBlock struct {
 	Type, Text, ID, Name string
 	Input, Content       json.RawMessage
+	Source               *blockSource
 	ToolID               string `json:"tool_use_id"`
 	IsError              bool   `json:"is_error"`
 }
-
-var errUnsupported = errors.New("该模型接口不支持当前消息内容，请使用 Anthropic Messages 接口。")
 
 // ServeMessages is only for requests from the local workspace session. The
 // manager supplies the endpoint, permitted models and key, never the caller.
@@ -54,7 +53,9 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 	w.Header().Set("Content-Type", "application/json")
 	fail := func(status int, message string) {
 		kind := "api_error"
-		if status == http.StatusBadRequest {
+		if status == http.StatusRequestEntityTooLarge {
+			kind = "request_too_large"
+		} else if status == http.StatusBadRequest {
 			kind = "invalid_request_error"
 		}
 		w.WriteHeader(status)
@@ -67,7 +68,17 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 	}
 	// Re-encode top-level fields so a duplicate model cannot be interpreted
 	// differently by the destination. Do not forward inbound auth or cookies.
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxProviderBody))
+	const tooBig = "请求超过 32 MiB，请减少附件或缩短对话后重试。"
+	if r.ContentLength > maxWorkspaceRequest {
+		fail(http.StatusRequestEntityTooLarge, tooBig)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWorkspaceRequest))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(http.StatusRequestEntityTooLarge, tooBig)
+		return
+	}
 	var fields map[string]json.RawMessage
 	var model string
 	if err != nil || json.Unmarshal(data, &fields) != nil || json.Unmarshal(fields["model"], &model) != nil || !ValidWorkspaceID(model) || !slices.Contains(models, model) {
@@ -91,10 +102,12 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 			fail(http.StatusBadRequest, "消息格式无效。")
 			return
 		}
-		// Other providers have no equivalent count endpoint. Keep this
-		// conservative estimate local; counting must never trigger inference.
+		// Estimate locally without inference. Counting base64 as text can
+		// trigger premature compaction after a single plot.
 		if count {
-			json.NewEncoder(w).Encode(wireObject{"input_tokens": (len(data) + 2) / 3})
+			images, encoded := in.imageStats()
+			estimate := (len(data)-encoded+2)/3 + images*2048
+			json.NewEncoder(w).Encode(wireObject{"input_tokens": estimate})
 			return
 		}
 	}
@@ -102,15 +115,19 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 	if chat != nil {
 		history, err := in.textHistory()
 		if err != nil {
-			fail(http.StatusBadRequest, errUnsupported.Error())
+			fail(http.StatusBadRequest, inputMessage(err))
 			return
 		}
 		tools, err := in.subscriptionTools(fields["tools"])
 		if err != nil {
-			fail(http.StatusBadRequest, errUnsupported.Error())
+			fail(http.StatusBadRequest, errUnsupportedTool.Error())
 			return
 		}
 		text, err := chat(r.Context(), model, history, tools.definitions)
+		if err != nil && slices.ContainsFunc(history, func(m Message) bool { return len(m.Images) > 0 }) {
+			fail(http.StatusBadGateway, "ChatGPT 未能处理含图片的请求，请检查所选模型是否支持图片输入，或减少图片后重试。")
+			return
+		}
 		if err != nil || strings.TrimSpace(text) == "" || len(text) > maxProviderBody || key.exposed(text) {
 			fail(http.StatusBadGateway, unavailable)
 			return
@@ -142,7 +159,7 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 		data, err = in.convert(protocol)
 	}
 	if err != nil {
-		fail(http.StatusBadRequest, errUnsupported.Error())
+		fail(http.StatusBadRequest, inputMessage(err))
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, prefix+path, bytes.NewReader(data))
@@ -169,7 +186,15 @@ func (key APIKey) ServeMessages(w http.ResponseWriter, r *http.Request, base, pr
 		if status < 400 || status > 599 {
 			status = http.StatusBadGateway
 		}
-		fail(status, unavailable)
+		message := unavailable
+		if status == http.StatusRequestEntityTooLarge {
+			message = "请求超过模型服务的大小限制，请减少附件或缩短对话后重试。"
+		} else if !native && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
+			if images, _ := in.imageStats(); images > 0 {
+				message = "模型服务拒绝了含图片的请求，请检查接口、所选模型的图片输入能力及附件限制。"
+			}
+		}
+		fail(status, message)
 		return
 	}
 	body := &io.LimitedReader{R: res.Body, N: maxProviderBody + 1}
@@ -383,41 +408,75 @@ func toolBlock(id, name, args string) (wireObject, error) {
 	return wireObject{"type": "tool_use", "name": name, "id": id, "input": input}, nil
 }
 
-// Preserve tool results and their IDs when passing the existing transcript
-// to the subscription's text input.
+// Preserve the original order of text, tool results and image references.
 func (in workspaceInput) textHistory() ([]Message, error) {
 	system, err := textBlocks(in.System)
 	if err != nil {
 		return nil, err
 	}
 	var history []Message
+	var budget attachmentBudget
+	imageNumber := 0
 	for _, m := range in.Messages {
 		blocks, err := contentBlocks(m.Content)
 		if err != nil {
 			return nil, err
 		}
 		var parts []string
+		msg := Message{Role: m.Role}
+		render := func(p inputPart) (string, error) {
+			if p.file == nil {
+				return p.text, nil
+			}
+			if p.file.ImageExtension() == "" {
+				return "", errChatPDF
+			}
+			imageNumber++
+			msg.Images = append(msg.Images, *p.file)
+			return fmt.Sprintf("[Image %d]", imageNumber), nil
+		}
 		if len(history) == 0 && system != "" {
 			parts = append(parts, "[System]\n"+system+"\n[Conversation]")
 		}
 		for _, b := range blocks {
 			switch b.Type {
-			case "text":
-				parts = append(parts, b.Text)
 			case "tool_use":
+				if m.Role != "assistant" || b.ID == "" || b.Name == "" || len(b.Input) == 0 {
+					return nil, errUnsupportedTool
+				}
 				parts = append(parts, fmt.Sprintf("[Tool %s %s] %s", b.Name, b.ID, b.Input))
 			case "tool_result":
-				out, err := textBlocks(b.Content)
+				if m.Role != "user" {
+					return nil, errUnsupportedTool
+				}
+				result, err := budget.toolResult(b)
 				if err != nil {
 					return nil, err
 				}
-				parts = append(parts, fmt.Sprintf("[Tool result %s error=%t] %s", b.ToolID, b.IsError, out))
+				var out []string
+				for _, p := range result {
+					s, err := render(p)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, s)
+				}
+				parts = append(parts, fmt.Sprintf("[Tool result %s error=%t] %s", b.ToolID, b.IsError, strings.Join(out, "\n")))
 			case "thinking", "redacted_thinking":
 			default:
-				return nil, errUnsupported
+				p, err := budget.part(b)
+				if err != nil {
+					return nil, err
+				}
+				s, err := render(p)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, s)
 			}
 		}
-		history = append(history, Message{Role: m.Role, Content: strings.Join(parts, "\n")})
+		msg.Content = strings.Join(parts, "\n")
+		history = append(history, msg)
 	}
 	return history, ValidateHistory(history)
 }
@@ -437,6 +496,7 @@ func (in workspaceInput) convert(protocol string) ([]byte, error) {
 			items = append(items, wireObject{"role": "system", "content": system})
 		}
 	}
+	var budget attachmentBudget
 	for _, m := range in.Messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			return nil, errUnsupported
@@ -445,15 +505,13 @@ func (in workspaceInput) convert(protocol string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		var text []string
+		var parts []inputPart
 		var calls []wireObject
 		for _, b := range blocks {
 			switch b.Type {
-			case "text":
-				text = append(text, b.Text)
 			case "tool_use":
 				if m.Role != "assistant" || b.ID == "" || b.Name == "" || len(b.Input) == 0 {
-					return nil, errUnsupported
+					return nil, errUnsupportedTool
 				}
 				fn := wireObject{"name": b.Name, "arguments": string(b.Input)}
 				if responses {
@@ -463,25 +521,40 @@ func (in workspaceInput) convert(protocol string) ([]byte, error) {
 					calls = append(calls, wireObject{"type": "function", "id": b.ID, "function": fn})
 				}
 			case "tool_result":
-				out, err := textBlocks(b.Content)
-				if m.Role != "user" || err != nil || b.ToolID == "" {
-					return nil, errUnsupported
+				if m.Role != "user" {
+					return nil, errUnsupportedTool
+				}
+				result, err := budget.toolResult(b)
+				if err != nil {
+					return nil, err
 				}
 				if b.IsError {
-					out = "[Tool error] " + out
+					if len(result) > 0 && result[0].file == nil {
+						result[0].text = "[Tool error] " + result[0].text
+					} else {
+						result = append([]inputPart{{text: "[Tool error]"}}, result...)
+					}
 				}
-				item := wireObject{"role": "tool", "tool_call_id": b.ToolID, "content": out}
 				if responses {
-					item = wireObject{"type": "function_call_output", "call_id": b.ToolID, "output": out}
+					items = append(items, wireObject{"type": "function_call_output", "call_id": b.ToolID, "output": apiContent(result, true)})
+				} else {
+					parts = moveToolAttachments(b.ToolID, result, parts)
+					items = append(items, wireObject{"role": "tool", "tool_call_id": b.ToolID, "content": apiContent(result, false)})
 				}
-				items = append(items, item)
 			case "thinking", "redacted_thinking":
 			default:
-				return nil, errUnsupported
+				part, err := budget.part(b)
+				if err != nil {
+					return nil, err
+				}
+				if m.Role != "user" && part.file != nil {
+					return nil, inputError("图片和文件只能放在用户消息或工具结果中。")
+				}
+				parts = append(parts, part)
 			}
 		}
-		if len(text) > 0 || (!responses && len(calls) > 0) {
-			item := wireObject{"role": m.Role, "content": strings.Join(text, "\n")}
+		if len(parts) > 0 || (!responses && len(calls) > 0) {
+			item := wireObject{"role": m.Role, "content": apiContent(parts, responses)}
 			if !responses && len(calls) > 0 {
 				item["tool_calls"] = calls
 			}
@@ -509,7 +582,7 @@ func (in workspaceInput) convert(protocol string) ([]byte, error) {
 		var tools []wireObject
 		for _, t := range in.Tools {
 			if t.Name == "" || len(t.Schema) == 0 {
-				return nil, errUnsupported
+				return nil, errUnsupportedTool
 			}
 			fn := wireObject{"name": t.Name, "description": t.Description, "parameters": t.Schema}
 			if responses {
