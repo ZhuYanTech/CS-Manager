@@ -73,28 +73,37 @@ func scanAfterInstall(target string) (func(*window), error) {
 		}
 	}, err
 }
+
 func (w *window) installExtras(c *ui.Context) {
 	if w.state.WSLPending != "" {
-		ui.Button(c.Key("cancel"), "取消部署").Disabled(w.homeTask.busy()).OnClick(func() { w.doWSL("cancel", w.path) })
+		footerButton(c.Key("cancel"), "取消部署", stopIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.doWSL("cancel", w.path) })
 	}
 	if w.state.Running {
 		w.portableStop(c)
 	}
 }
-func (w *window) openClaudeDesktop() {
-	w.job(&w.homeTask, reading, "正在打开 Claude…", func() (func(), error) {
-		if apps, err := mygo.Shell.InstalledApps(); err == nil {
-			for _, app := range apps {
-				if app.Name == "Claude" {
-					return nil, mygo.Shell.LaunchApp(app)
-				}
+
+func (w *window) modeHint(c *ui.Context) {
+	detail := "Claude Science " + scienceVersion + " 是最后一个独立版本"
+	if w.workspaceMode == localWorkspaceMode {
+		detail = "使用本机 ChatGPT 订阅，保留项目和历史记录"
+		if l := w.portable; l != nil && l.session != nil {
+			if r, ok := w.portableRoute(); !ok || r.choice != l.choice || w.path != l.target {
+				detail = "停止自定义后台后即可切换模型或运行环境"
 			}
+		} else if !w.dependenciesReady() {
+			detail = "请先在原生模式检查运行环境，确保系统依赖和桌面环境可用"
+		} else if w.checkingModels() {
+			detail = "仅读取模型目录，不发送对话"
+		} else if !w.modelReady() {
+			detail = "在设置中选择本机 ChatGPT 订阅模型，或检查现有连接"
 		}
-		return nil, mygo.Shell.OpenExternal("https://claude.ai/")
-	})
+	}
+	w.launchMessage(c, detail)
 }
+
 func (w *window) home(c *ui.Context) {
-	w.launchFrame(c, func(sp launchSpacing) {
+	w.launchFrame(c, func(launchSpacing) {
 		if runtime.GOOS == "windows" {
 			w.distroPicker(c)
 		}
@@ -102,9 +111,7 @@ func (w *window) home(c *ui.Context) {
 			return
 		}
 		if w.workspaceMode == localWorkspaceMode {
-			if w.portable != nil && w.portable.session != nil {
-				ui.Text(c, "当前模型 · "+w.portable.choice.Model).SingleLine()
-			} else {
+			if w.portable == nil || w.portable.session == nil {
 				w.modelPickerView(c)
 			}
 			w.portableControls(c, w.path, w.modelReady() && w.dependenciesReady())
@@ -113,15 +120,16 @@ func (w *window) home(c *ui.Context) {
 		} else {
 			w.linuxView(c)
 		}
-		w.homeTask.feedback(c)
 	})
 }
+
 func (w *window) dependenciesReady() bool {
 	h := w.state.Linux
 	return h == nil || h.Desktop && h.SandboxIssue == "" && len(h.Missing) == 0
 }
+
 func (w *window) portableStop(c *ui.Context) {
-	ui.Button(c.Key("stop"), "停止 CS 后台").Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "stop-old" })
+	footerButton(c.Key("stop"), "停止 CS 后台", stopIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "stop-old" })
 	w.ask(c, "stop-old", "停止后台？", "正在运行的任务可能中断，请先保存工作。", "确认停止", func() {
 		if runtime.GOOS == "windows" {
 			w.doWSL("stop", w.path)

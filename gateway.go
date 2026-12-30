@@ -96,8 +96,8 @@ func (w *window) gatewayView(c *ui.Context) {
 	g, t := &w.gateway, c.Theme()
 	busy := g.task.busy() || w.modelTask.busy()
 	ready := g.version != "" && slices.Contains(g.ids, g.model)
-	ui.Column(c.Key("magpie")).FillWidth().Gap(9).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+	ui.Column(c.Key("magpie")).FillWidth().Grow(1).Justify(ui.SpaceBetween).Gap(settingsGap(c) + 1).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).Padding(settingsGap(c)+1, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, "Magpie 本机网关").FontSize(15).Bold()
 				if ready {
@@ -108,7 +108,7 @@ func (w *window) gatewayView(c *ui.Context) {
 					ui.Text(c, "由 Magpie 管理服务商和账号").TextColor(t.TextMuted)
 				}
 			})
-			ui.Button(c.Key("gateway-detect"), "自动检测").Disabled(busy).OnClick(func() { w.scanGateway(true) })
+			iconButton(c.Key("gateway-detect"), "自动检测", modelProbeIcon, false).Disabled(busy).OnClick(func() { w.scanGateway(true) })
 		})
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			ui.Text(c, "Base URL").Width(78)
@@ -126,7 +126,7 @@ func (w *window) gatewayView(c *ui.Context) {
 				g.ids, g.model, g.task = nil, "", activity{}
 				w.syncGateway()
 			}
-			ui.Button(c.Key("gateway-refresh"), "获取模型").Disabled(busy || strings.TrimSpace(g.base) == "").OnClick(func() { w.scanGateway(false) })
+			iconButton(c.Key("gateway-refresh"), "获取模型", reloadIcon, false).Disabled(busy || strings.TrimSpace(g.base) == "").OnClick(func() { w.scanGateway(false) })
 		})
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			ui.Text(c, "模型").Width(78)
@@ -140,20 +140,8 @@ func (w *window) gatewayView(c *ui.Context) {
 				picker(c.Key("gateway-model"), &g.model, g.ids).Label("Magpie 模型").Grow(1).MinWidth(0).Disabled(busy)
 			}
 		})
-		ui.Text(c, "只查询本机网关的模型目录。").FillWidth().LineHeight(1.45).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			ui.Spacer(c)
-			p := g.preference()
-			preferred := len(w.library.items) > 0 && w.library.items[0] == p && g.key.APIKey == w.sessionKeys[p]
-			label := "设为首选"
-			if preferred {
-				label = "已设为首选"
-			}
-			ui.Button(c.Key("gateway-prefer"), label).Disabled(preferred || busy || !ready || w.library.loadErr != nil).OnClick(func() { w.preferSource(p, g.key.APIKey, &g.task) })
-		})
-		g.task.feedback(c)
-		if w.modelTask.operation == changing {
-			w.modelTask.feedback(c)
-		}
+		p := g.preference()
+		preferred := len(w.library.items) > 0 && w.library.items[0] == p && g.key.APIKey == w.sessionKeys[p]
+		w.preferRow(c, "gateway-prefer", "只查询本机网关的模型目录。", g.task, preferred, busy || !ready, func() { w.preferSource(p, g.key.APIKey, &g.task) })
 	})
 }

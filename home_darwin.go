@@ -225,33 +225,52 @@ func (w *window) home(c *ui.Context) {
 		if custom {
 			w.modelSummary(c)
 		}
-		w.launchFooter(c, sp, custom)
+		w.launchActions(c, sp, custom)
 	})
 	w.confirmAction(c)
 }
-func (w *window) launchFooter(c *ui.Context, sp launchSpacing, custom bool) {
+
+func (w *window) launchActions(c *ui.Context, sp launchSpacing, custom bool) {
 	blocked := w.launchBlock()
 	missing := custom && !w.workspace.Running && !w.modelReady()
-	ui.Row(c).Gap(10).Padding(sp.gap, 0).Children(func() {
-		if w.backendRunning() && (custom || !w.appOpen()) {
+	stop := w.backendRunning() && (custom || !w.appOpen())
+	refresh := custom && w.workspace.Unknown
+	row := ui.Row(c).Gap(12).Padding(sp.gap+4, 0)
+	// Never fly a launch button across the stop or refresh target.
+	if !stop && !refresh {
+		row.Transition(sharedPart("launch-actions"))
+	}
+	row.Children(func() {
+		if stop {
 			w.stopButton(c, custom)
 		}
-		if custom && w.workspace.Unknown {
-			iconButton(c.Key("workspace-refresh"), "刷新状态", reloadIcon, false).Height(35).Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
+		if refresh {
+			footerButton(c.Key("workspace-refresh"), "刷新状态", reloadIcon, false).Disabled(w.homeTask.busy()).OnClick(w.refreshLocalWorkspace)
 		}
 		w.launchButton(c, false, missing || blocked != "")
 		w.launchButton(c, true, missing || blocked != "" && !(custom && w.canVisitWorkspace()))
 	})
-	detail := blocked
-	if custom && detail == "" && !missing {
-		detail = "使用原有项目和历史记录"
+}
+
+func (w *window) modeHint(c *ui.Context) {
+	if w.launch != nil {
+		return
 	}
-	if missing && !w.workspace.Unknown {
-		detail = ""
+	detail := w.launchBlock()
+	if w.workspaceMode == localWorkspaceMode {
+		switch {
+		case !w.workspace.Running && !w.workspace.Unknown && !w.modelReady():
+			detail = "在设置中添加模型，或检查现有连接"
+			if w.checkingModels() {
+				detail = "仅读取模型目录，不发送对话"
+			}
+		case detail == "":
+			detail = "使用原有项目和历史记录"
+		}
+	} else if detail == "" {
+		detail = "Claude Science " + scienceVersion + " 是最后一个独立版本"
 	}
-	if detail != "" || w.homeTask.notice != "" {
-		ui.Row(c).Gap(8).Children(func() { w.launchMessage(c, detail) })
-	}
+	w.launchMessage(c, detail)
 }
 
 var launcherPanelMotion = ui.ElementTransition{
@@ -260,7 +279,6 @@ var launcherPanelMotion = ui.ElementTransition{
 }
 
 var launcherStatusMotion = ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond, Enter: &ui.Motion{Opacity: .6}}
-var launcherMessageMotion = ui.ContentTransition{Animation: &ui.Animation{Duration: 140 * time.Millisecond}}
 
 func (w *window) launchBlock() string {
 	if block := w.buildBlock(); block != "" {
@@ -291,29 +309,15 @@ func (w *window) launchStatus(c *ui.Context) {
 	case w.workspaceMode == officialWorkspaceMode && w.otherRunning != "":
 		status, color = "其他版本运行中", t.Warning
 	}
-	ui.Row(c).Gap(7).Children(func() {
+	ui.Row(c).Gap(6).Transition(sharedPart("status")).Children(func() {
+		if status == "已安装" || status == "运行中" || status == "后台运行中" {
+			ui.Icon(c, launchReadyIcon).Size(15, 15).TextColor(t.Success)
+		}
 		ui.Text(c.Key(status), status).Role(ui.RoleStatus).TextColor(color).Transition(launcherStatusMotion)
 		if v := w.state.Installed.Version; v != "" {
 			ui.Text(c, "·  "+v).TextColor(t.TextMuted)
 		}
 	})
-}
-
-func (w *window) launchMessage(c *ui.Context, detail string) {
-	t := c.Theme()
-	color := t.TextMuted
-	if w.homeTask.notice != "" {
-		detail = w.homeTask.notice
-		color = t.Text
-		if w.homeTask.failed {
-			color = t.Danger.Mix(t.Text, .2)
-		}
-	}
-	if w.homeTask.busy() {
-		ui.Spinner(c).Size(14, 14).Shrink(0)
-	}
-	ui.Text(c.Key("launcher-message"), detail).Role(ui.RoleStatus).TextColor(color).MinWidth(0).MaxLines(2).
-		Tooltip(detail).ContentTransition(launcherMessageMotion)
 }
 
 func (w *window) stopButton(c *ui.Context, custom bool) {
@@ -337,7 +341,7 @@ func (w *window) stopButton(c *ui.Context, custom bool) {
 }
 
 func (w *window) launchButton(c *ui.Context, web, blocked bool) {
-	label, icon, key, active := "启动 APP", playIcon, "workspace-window", w.appOpen()
+	label, icon, key, active := "启动 APP", desktopIcon, "workspace-window", w.appOpen()
 	if web {
 		label, icon, key, active = "启动网页端", browserIcon, "workspace-browser", false
 		if w.backendRunning() || w.appOpen() {
@@ -351,7 +355,7 @@ func (w *window) launchButton(c *ui.Context, web, blocked bool) {
 	if resume {
 		label, icon = "返回 APP", desktopIcon
 	}
-	btn := footerButton(c.Key(key), label, icon, !web && (!active || resume)).
+	btn := footerButton(c.Key(key), label, icon, !active || resume).
 		Disabled(w.homeTask.busy() || !resume && (active || blocked))
 	switch {
 	case active && !resume:

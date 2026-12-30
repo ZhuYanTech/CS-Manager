@@ -15,6 +15,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestReleaseNotesLink(t *testing.T) {
+	w := window{page: modelsPage}
+	s := ui.NewTester(w.view, 620, 410)
+	if err := s.Click("更新日志"); err != nil {
+		t.Fatal(err)
+	}
+	if urls := s.OpenedURLs(); !slices.Equal(urls, []string{"https://github.com/ZhuYanTech/CS-Manager/releases"}) || w.managerTask.busy() {
+		t.Fatalf("expected only the release notes page, got %v", urls)
+	}
+}
+
 // Re-run the test executable as npm (or node.exe on Windows). This exercises
 // the real command and argument handling without requiring Node or a registry.
 func TestMain(m *testing.M) {

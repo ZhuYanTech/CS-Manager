@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,55 +43,15 @@ func TestLaunchMenuRoutesBothModes(t *testing.T) {
 	}
 }
 
-func TestClaudeDesktopRequiresSignedApp(t *testing.T) {
-	path, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle := filepath.Join(path, "Claude.app")
-	if err := os.Mkdir(bundle, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, app := range []mygo.InstalledApp{
-		{ID: "com.anthropic.claudescience", Path: bundle},
-		{ID: claudeDesktopID, Path: ""},
-		{ID: claudeDesktopID, Path: "Claude.app"},
-		{ID: claudeDesktopID, Path: bundle},
-	} {
-		if got, err := verifiedClaudeDesktop(t.Context(), []mygo.InstalledApp{app}); err == nil || got.Path != "" {
-			t.Fatal("an unverified app was eligible for launch")
-		}
-	}
-}
-
-func TestClaudeDesktopInstalledSignature(t *testing.T) {
-	if os.Getenv("CS_TEST_INSTALLED_CLAUDE") != "1" {
-		t.Skip("set CS_TEST_INSTALLED_CLAUDE=1 to check the installed Claude signature without launching it")
-	}
-	// MyGo's InstalledApps waits for the native event loop when running
-	// outside the main thread. Here we only verify the standard install.
-	apps := []mygo.InstalledApp{{ID: claudeDesktopID, Path: "/Applications/Claude.app"}}
-	if _, err := verifiedClaudeDesktop(t.Context(), apps); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func openSettingsPane(t *testing.T, screen *ui.Tester, name string) {
 	t.Helper()
-	clickControl(t, screen, ui.RoleButton, "设置")
+	clickControl(t, screen, ui.RoleRadio, "系统配置")
 	if name != modelsPage {
 		if err := screen.Click(name); err != nil {
 			t.Fatal(err, screen.Texts())
 		}
 	}
 	assertNoChat(t, screen)
-}
-
-func backToLauncher(t *testing.T, screen *ui.Tester) {
-	t.Helper()
-	if err := screen.Click("返回首页"); err != nil {
-		t.Fatal(err, screen.Texts())
-	}
 }
 
 func TestLauncherOpensSettingsWithoutScience(t *testing.T) {
@@ -109,32 +67,86 @@ func TestLauncherOpensSettingsWithoutScience(t *testing.T) {
 	if w.page != modelsPage || !s.HasText(p.Model) {
 		t.Fatal("settings should show model configuration", s.Texts())
 	}
-	for _, tab := range []string{"返回首页", "系统配置", "模型配置", "系统更新"} {
+	for _, tab := range []string{"原生模式", "自定义模式", "系统配置", "模型配置", "系统更新"} {
 		if !s.HasText(tab) {
 			t.Errorf("missing %s in %v", tab, s.Texts())
 		}
 	}
-	if s.HasText("安装管理") || s.HasText("本机服务") {
+	if s.HasText("安装管理") || s.HasText("本机服务") || s.HasText("返回首页") {
 		t.Error("obsolete pages")
 	}
-	backToLauncher(t, s)
+	clickControl(t, s, ui.RoleRadio, "原生模式")
 	if w.page != homePage || w.homeTask.busy() || len(w.library.items) != 1 || w.library.items[0] != p {
 		t.Fatal("navigation lost state or launched a service")
 	}
 }
 
-func TestStandaloneNoticeAndClaudeEntry(t *testing.T) {
+func TestStandaloneNoticeWithoutClaudeEntry(t *testing.T) {
 	w := window{page: homePage, ready: true, state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
 	s := ui.NewTester(w.view, 620, 410)
 	if !s.HasText("Claude Science 0.1.76 是最后一个独立版本") {
 		t.Fatal(s.Texts())
 	}
-	if b, ok := s.AccessByRole(ui.RoleButton, "启动 Claude"); !ok || b.Offscreen || b.Disabled {
-		t.Fatal(b)
+	if _, ok := s.AccessByRole(ui.RoleButton, "启动 Claude"); ok {
+		t.Fatal("unrelated desktop launcher still present")
 	}
-	clickControl(t, s, ui.RoleButton, "设置")
-	if s.HasText("启动 Claude") {
-		t.Fatal("Claude entry belongs on home")
+}
+
+func TestLauncherResizeKeepsActionsAndHint(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		w := window{ready: true, state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
+		s := ui.NewTester(w.view, 620, 410)
+		s.SetDark(dark)
+		s.SetPreferences(ui.Preferences{ReduceMotion: true})
+		button := func(name string) ui.Rect {
+			t.Helper()
+			b, ok := s.AccessByRole(ui.RoleButton, name)
+			if !ok || b.Offscreen {
+				t.Fatalf("missing %s: %+v", name, b)
+			}
+			return b.Bounds
+		}
+		if _, ok := s.AccessByRole(ui.RoleButton, "设置"); ok {
+			t.Fatal("standalone gear should not be shown")
+		}
+		for _, size := range [][2]int{{620, 410}, {1024, 768}, {648, 440}, {620, 410}} {
+			s.SetSize(size[0], size[1])
+			var baseline float32
+			for i, hint := range []string{"Claude Science " + scienceVersion + " 是最后一个独立版本", "在设置中添加模型，或检查现有连接"} {
+				w.workspaceMode = i
+				w.toast, w.npmStatus, w.showUpdateStatus = "已保存设置", "已是最新版本", true
+				w.updateDeadline = time.Time{}
+				s.Frame()
+				r, ok := s.Find(hint)
+				if !ok || r.Y+r.H > float32(size[1]) || float32(size[1])-r.Y > 48 || i == 1 && r.Y != baseline {
+					t.Fatalf("%v mode %d: misaligned footer %v, baseline %v", size, i, r, baseline)
+				}
+				baseline = r.Y
+				app, web := button("启动 APP"), button("启动网页端")
+				if app.W != web.W || app.H != web.H || app.Y != web.Y || app.X+app.W >= web.X || web.X+web.W > float32(size[0]) {
+					t.Fatalf("%v mode %d: launch targets %v, %v", size, i, app, web)
+				}
+				if i == 0 {
+					img := s.Image()
+					colorAt := func(r ui.Rect) [3]uint8 {
+						p := img.RGBAAt(int(r.X+8), int(r.Y+r.H/2))
+						return [3]uint8{p.R, p.G, p.B}
+					}
+					if colorAt(app) != colorAt(web) {
+						t.Fatal("launch actions have different emphasis")
+					}
+				}
+				for _, label := range []string{"已保存设置", w.npmStatus} {
+					if feedback, ok := s.Find(label); !ok || feedback.Y+feedback.H > r.Y || feedback.Y < app.Y+app.H {
+						t.Fatalf("%s at %v overlaps button %v or hint %v", label, feedback, app, r)
+					}
+				}
+				s.Advance(5 * time.Second)
+				if after, _ := s.Find(hint); after != r || s.HasText("已保存设置") || s.HasText(w.npmStatus) {
+					t.Fatal("transient status moved the mode hint", s.Texts())
+				}
+			}
+		}
 	}
 }
 
@@ -197,7 +209,7 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 					if mode == localWorkspace {
 						labels = append(labels, "停止后台")
 					}
-					if b, ok := screen.AccessByRole(ui.RoleButton, "设置"); !ok || b.Disabled || b.Offscreen {
+					if b, ok := screen.AccessByRole(ui.RoleRadio, "系统配置"); !ok || b.Disabled || b.Offscreen {
 						t.Errorf("missing settings: %+v", b)
 					}
 					for _, label := range labels {
@@ -237,7 +249,7 @@ func TestLauncherStopActions(t *testing.T) {
 			s := ui.NewTester(w.view, 690, 448)
 			for _, label := range []string{stop, "启动 APP", "打开网页端"} {
 				button, ok := s.AccessByRole(ui.RoleButton, label)
-				if !ok || button.Disabled || button.Offscreen || button.Bounds.W != 120 || button.Bounds.H != 35 {
+				if !ok || button.Disabled || button.Offscreen || button.Bounds.W != 136 || button.Bounds.H != 38 {
 					t.Fatalf("unexpected %s button: %+v", label, button)
 				}
 			}

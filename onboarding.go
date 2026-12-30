@@ -98,7 +98,7 @@ func (w *window) installView(c *ui.Context) bool {
 	if !w.ready {
 		w.homeTask.feedback(c)
 		if !w.homeTask.busy() {
-			ui.Button(c.Key("rescan"), "重新检测").OnClick(w.checkHome)
+			footerButton(c.Key("rescan"), "重新检测", reloadIcon, false).OnClick(w.checkHome)
 		}
 		return true
 	}
@@ -142,12 +142,12 @@ func (w *window) installView(c *ui.Context) bool {
 	if s.Running {
 		title = "请先退出旧版并停止后台，再更新到 " + scienceVersion
 	}
-	ui.Text(c, title).FontSize(15).Role(ui.RoleStatus)
+	ui.Text(c, title).TextAlign(ui.Center).FontSize(15).Role(ui.RoleStatus)
 	ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
 		if enabled {
-			ui.PrimaryButton(c.Key("install"), label).Padding(9, 24).Disabled(s.Running || w.homeTask.busy() || w.managerTask.operation == changing).OnClick(func() { w.confirm = "install" })
+			footerButton(c.Key("install"), label, updateIcon, true).Disabled(s.Running || w.homeTask.busy() || w.managerTask.operation == changing).OnClick(func() { w.confirm = "install" })
 		}
-		ui.Button(c.Key("rescan"), "重新检测").Disabled(w.homeTask.busy()).OnClick(w.checkHome)
+		footerButton(c.Key("rescan"), "重新检测", reloadIcon, false).Disabled(w.homeTask.busy()).OnClick(w.checkHome)
 		w.installExtras(c)
 	})
 	if w.homeTask.notice != "" {

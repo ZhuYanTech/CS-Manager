@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"slices"
 	"strings"
@@ -68,27 +69,93 @@ func (w *window) persist(next []modelPrefs) {
 			if len(next) == 0 {
 				w.library.begin(-1)
 			} else {
-				w.modelList.ScrollTo(min(row, len(next)-1), ui.Start)
+				w.modelAnchor = min(row, len(next)-1)
 			}
 		}, nil
+	})
+}
+
+// Official 128px application artwork: magpie.icns (ic07) and ChatGPT's
+// icon-chatgpt.png. Embedded so the tabs also work offline on every host.
+//
+//go:embed resources/magpie.png
+var magpiePNG []byte
+
+//go:embed resources/chatgpt.png
+var chatGPTPNG []byte
+
+var (
+	magpieLogo, _  = ui.DecodeBitmap(magpiePNG)
+	chatGPTLogo, _ = ui.DecodeBitmap(chatGPTPNG)
+	libraryIcon    = lineIcon(`<rect x="3" y="4" width="7" height="16" rx="1.4"/><path d="M3 8h7m-5 9h3"/><rect x="13" y="4" width="7" height="16" rx="1.4"/><path d="M13 8h7m-5 9h3"/>`)
+	modelAddIcon   = lineIcon(`<path d="M5 12h14M12 5v14"/>`)
+	modelPrevIcon  = lineIcon(`<path d="m15 6-6 6 6 6"/>`)
+	modelNextIcon  = lineIcon(`<path d="m9 6 6 6-6 6"/>`)
+
+	modelProbeIcon = lineIcon(`<path d="M3 12h5l3-8 4 16 2-8h4"/>`)
+)
+
+// Notices replace the hint rather than pushing controls out of the window.
+// Keep long errors selectable and make the full message available on hover.
+func modelNotice(c *ui.Context, hint string, task activity) {
+	t := c.Theme()
+	text, color, role := hint, t.TextMuted, ui.RoleText
+	if task.notice != "" {
+		text, role = task.notice, ui.RoleStatus
+		if task.failed {
+			color, role = t.Danger, ui.RoleAlert
+		}
+	}
+	if task.busy() {
+		ui.Spinner(c).Label("正在处理")
+	} else {
+		ui.Icon(c, launchInfoIcon).Size(15, 15).TextColor(color)
+	}
+	ui.Text(c, text).SingleLine().Grow(1).MinWidth(0).FontSize(13).TextColor(color).Role(role).Selectable().Tooltip(text)
+}
+
+func (w *window) preferRow(c *ui.Context, name, hint string, task activity, preferred, disabled bool, save func()) {
+	if w.library.loadErr != nil {
+		task = activity{notice: "模型库无法读取，请先在模型库中重新读取配置。", failed: true}
+	} else if w.modelTask.operation == changing {
+		task = w.modelTask
+	}
+	ui.Row(c).FillWidth().Gap(7).Children(func() {
+		modelNotice(c, hint, task)
+		label, icon := "设为首选", starIcon
+		if preferred {
+			label, icon = "已设为首选", checkIcon
+		}
+		iconButton(c.Key(name), label, icon, false).Shrink(0).Disabled(preferred || disabled || w.library.loadErr != nil).OnClick(save)
 	})
 }
 
 func (w *window) modelView(c *ui.Context) {
 	m, task := &w.library, &w.modelTask
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, modelsPage).Role(ui.RoleHeading).FontSize(16).Bold().Grow(1)
-		tabs := []string{"模型库", "Magpie"}
+		ui.Icon(c, modelIcon).Size(18, 18).TextColor(c.Theme().Accent)
+		ui.Text(c, modelsPage).Role(ui.RoleHeading).FontSize(16).Bold()
+		if w.sourceTab == libraryTab && m.loadErr == nil {
+			if m.edit != nil {
+				title := "自定义 API"
+				if m.edit.index >= 0 {
+					title = "编辑 API"
+				}
+				ui.Text(c, title).FontSize(13).TextColor(c.Theme().TextMuted)
+			} else {
+				iconButton(c.Key("add-model"), "添加模型", modelAddIcon, false).Disabled(task.busy()).OnClick(func() {
+					*task = activity{}
+					m.begin(-1)
+				})
+			}
+		}
+		ui.Spacer(c)
+		tabs := []segmentOption{{label: "模型库", icon: libraryIcon}, {label: "Magpie", logo: magpieLogo}}
 		if w.subscription != nil {
-			tabs = append(tabs, "ChatGPT")
+			tabs = append(tabs, segmentOption{label: "ChatGPT", logo: chatGPTLogo})
 		}
-		ui.Segmented(c.Key("model-source"), &w.sourceTab, tabs...).Label("模型来源").Disabled(task.busy() || w.confirm != "")
-		if w.sourceTab == libraryTab && m.edit == nil && m.loadErr == nil {
-			ui.PrimaryButton(c.Key("add-model"), "添加模型").Disabled(task.busy()).OnClick(func() {
-				*task = activity{}
-				m.begin(-1)
-			})
-		}
+		style := segmentStyle{width: float32(len(tabs))*100 + 4, height: 32}
+		iconSegments(c.Key("model-source"), "模型来源", &w.sourceTab, tabs, style).Disabled(task.busy() || w.confirm != "")
 	})
 	if w.sourceTab == magpieTab {
 		w.gatewayView(c)
@@ -99,9 +166,10 @@ func (w *window) modelView(c *ui.Context) {
 		return
 	}
 	if m.loadErr != nil {
-		ui.Text(c, "无法读取模型配置，原文件已保留。"+m.loadErr.Error()).FillWidth().Role(ui.RoleAlert)
-		ui.Text(c, m.file).Selectable().FillWidth()
-		ui.Button(c, "重新读取").AlignSelf(ui.Start).OnClick(func() {
+		message := "无法读取模型配置，原文件已保留。" + m.loadErr.Error()
+		ui.Text(c, message).FillWidth().MaxLines(3).Tooltip(message).Role(ui.RoleAlert)
+		ui.Text(c, m.file).Selectable().SingleLine().FillWidth().Tooltip(m.file)
+		iconButton(c, "重新读取", reloadIcon, false).AlignSelf(ui.Start).OnClick(func() {
 			*m = loadModels(m.file)
 			if w.refreshMenu != nil {
 				w.refreshMenu()
@@ -114,27 +182,25 @@ func (w *window) modelView(c *ui.Context) {
 		w.modelForm(c, m.edit)
 		return
 	}
-	ui.Text(c, "API Key 仅保留到退出管理器。绿点表示模型目录可用。").FillWidth().TextColor(c.Theme().TextMuted)
-	task.feedback(c)
-	// The settings page scrolls as a whole, but a large library must still
-	// leave the update controls reachable without traversing every model.
-	var listHeight float32
-	for _, p := range m.items {
-		listHeight += 55
-		if p.Protocol != chatGPTProtocol {
-			listHeight += 19
-		}
-		if listHeight >= 218 {
-			break
-		}
+	// Keep the selected or newly saved model visible as the page size changes.
+	_, height := c.Size()
+	perPage := 3
+	if height >= 520 {
+		perPage = 4
 	}
-	ui.List(c.Key("saved-models"), &w.modelList, len(m.items), func(i int) {
-		p := m.items[i]
-		ui.Column(c.Key(p)).FillWidth().Children(func() {
-			if i != 0 {
-				ui.Divider(c)
-			}
-			ui.Row(c).FillWidth().Gap(10).Padding(8, 2, 8, 0).Children(func() {
+	start := max(0, min(w.modelAnchor, len(m.items)-1)) / perPage * perPage
+	ui.Row(c).FillWidth().Gap(7).Children(func() {
+		modelNotice(c, "API Key 仅保留到退出管理器。绿点表示模型目录可用。", *task)
+		if len(m.items) > perPage {
+			toolButton(c, modelPrevIcon, "上一页").Padding(4).Disabled(start == 0 || task.busy()).OnClick(func() { w.modelAnchor = start - perPage })
+			ui.Text(c, fmt.Sprintf("%d / %d", 1+start/perPage, 1+(len(m.items)-1)/perPage)).TextColor(c.Theme().TextMuted)
+			toolButton(c, modelNextIcon, "下一页").Padding(4).Disabled(start+perPage >= len(m.items) || task.busy()).OnClick(func() { w.modelAnchor = start + perPage })
+		}
+	})
+	ui.Column(c.Key("saved-models")).FillWidth().Grow(1).Role(ui.RoleList).Label("已保存的模型").Dividers(1, c.Theme().Border).Children(func() {
+		for i := start; i < min(start+perPage, len(m.items)); i++ {
+			p := m.items[i]
+			ui.Row(c.Key(p)).Role(ui.RoleListItem).FillWidth().Grow(1).MaxHeight(68).Gap(10).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
 						if i == 0 {
@@ -156,8 +222,11 @@ func (w *window) modelView(c *ui.Context) {
 						if p.Name != "" {
 							label += " · " + p.Model
 						}
-						ui.Text(c, label).SingleLine().FillWidth().Tooltip(label)
-						ui.Text(c, p.Base).SingleLine().FillWidth().Selectable().Tooltip(p.Base).TextColor(c.Theme().TextMuted)
+						ui.Row(c).FillWidth().Gap(5).TextColor(c.Theme().TextMuted).Children(func() {
+							ui.Text(c, label).SingleLine().MaxWidthPercent(55).Tooltip(label)
+							ui.Text(c, "·")
+							ui.Text(c, p.Base).SingleLine().Grow(1).MinWidth(0).Selectable().Tooltip(p.Base)
+						})
 					}
 				})
 				ui.Toolbar(c, func() {
@@ -206,8 +275,8 @@ func (w *window) modelView(c *ui.Context) {
 					})
 				}).Label(p.Model + " 的操作")
 			})
-		})
-	}).Height(min(listHeight, 218)).FillWidth().Label("已保存的模型")
+		}
+	})
 	w.ask(c, "remove-subscription", "移除订阅模型？", "仅移除本机模型偏好，ChatGPT 登录和订阅保持不变。", "确认移除", func() {
 		w.persist(withoutSource(m.items, chatGPTProtocol))
 	})
@@ -225,23 +294,17 @@ func toolButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 	m, task := &w.library, &w.modelTask
 	busy := task.busy()
-	label := "自定义 API"
-	if e.index >= 0 {
-		label = "编辑 API"
-	}
-	ui.Column(c.Key("model-form")).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(14).Bold()
+	ui.Column(c.Key("model-form")).FillWidth().Grow(1).Justify(ui.SpaceBetween).Gap(settingsGap(c)).Children(func() {
 		row := func(name string, fields func()) {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, name).Width(78)
+				ui.Text(c, name).Width(68)
 				fields()
 			})
 		}
 		row("配置名称", func() {
 			ui.TextInput(c.Key("provider-name"), &e.Name).Label("配置名称").Grow(1).MinWidth(0).Placeholder("选填，默认显示模型 ID").Disabled(busy)
-		})
-		row("API 类型", func() {
-			if ui.Select(c.Key("protocol"), &e.Protocol, []string{localmodel.OpenAI, localmodel.Responses, localmodel.Anthropic}).Label("API 类型").Grow(1).MinWidth(0).Disabled(busy).Changed() {
+			ui.Text(c, "API 类型").MarginStart(6)
+			if ui.Select(c.Key("protocol"), &e.Protocol, []string{localmodel.OpenAI, localmodel.Responses, localmodel.Anthropic}).Label("API 类型").Width(218).Disabled(busy).Changed() {
 				e.key.clear()
 				e.ids, e.elapsed, *task = nil, 0, activity{}
 			}
@@ -260,24 +323,23 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 			if len(e.ids) > 0 {
 				fetch = "刷新目录"
 			}
-			ui.Button(c.Key("fetch"), fetch).Disabled(busy || strings.TrimSpace(e.Base) == "").OnClick(w.discover)
+			iconButton(c.Key("fetch"), fetch, reloadIcon, false).Disabled(busy || strings.TrimSpace(e.Base) == "").OnClick(w.discover)
 		})
 		row("模型 ID", func() {
 			if e.modelField(c, busy) && task.failed {
 				*task = activity{}
 			}
 		})
-		if task.notice != "" {
-			task.feedback(c)
-		} else if len(e.ids) != 0 {
-			connectionStatus(c, e.elapsed, fmt.Sprintf("已获取 %d 个模型", len(e.ids)))
-		} else {
-			ui.Text(c, "支持 HTTPS 或本机 HTTP，API Key 仅在本次运行中使用。").FillWidth().TextColor(c.Theme().TextMuted)
-		}
-		ui.Divider(c)
+		ui.Row(c).FillWidth().Gap(7).Children(func() {
+			if task.notice == "" && len(e.ids) != 0 {
+				connectionStatus(c, e.elapsed, fmt.Sprintf("已获取 %d 个模型", len(e.ids)))
+			} else {
+				modelNotice(c, "支持 HTTPS 或本机 HTTP，API Key 仅在本次运行中使用。", *task)
+			}
+		})
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			if e.index >= 0 {
-				ui.Button(c.Key("remove"), "移除模型").Disabled(busy).OnClick(func() { w.confirm = "remove-model" })
+				iconButton(c.Key("remove"), "移除模型", removeIcon, false).Disabled(busy).OnClick(func() { w.confirm = "remove-model" })
 			}
 			ui.Spacer(c)
 			if len(m.items) > 0 {
@@ -285,7 +347,7 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 			}
 			unchanged := e.index >= 0 && e.modelPrefs == m.items[e.index] && e.key.APIKey == w.sessionKeys[e.modelPrefs]
 			invalid := strings.TrimSpace(e.Model) == "" || strings.TrimSpace(e.Base) == ""
-			ui.PrimaryButton(c.Key("save"), "保存模型").Disabled(busy || unchanged || invalid).OnClick(func() {
+			iconButton(c.Key("save"), "保存模型", checkIcon, true).Disabled(busy || unchanged || invalid).OnClick(func() {
 				next, err := m.updated()
 				if err != nil {
 					*task = activity{failed: true, notice: err.Error()}
@@ -321,7 +383,7 @@ func (e *modelEditor) modelField(c *ui.Context, busy bool) bool {
 		if cb.Filtering() {
 			query = strings.ToLower(strings.TrimSpace(e.Model))
 		}
-		ui.Scroll(c).FillWidth().MaxHeight(180).Children(func() {
+		ui.Scroll(c).Scrollbars(false).FillWidth().MaxHeight(180).Children(func() {
 			shown := 0
 			for _, id := range e.ids {
 				if query != "" && !strings.Contains(strings.ToLower(id), query) {

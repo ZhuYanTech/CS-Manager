@@ -58,32 +58,29 @@ func (w *window) portableControls(c *ui.Context, target string, ready bool) {
 	if l == nil || w.subscription == nil || !ready && l.session == nil && l.target == "" {
 		return
 	}
-	r, ok := w.portableRoute()
+	_, ok := w.portableRoute()
 	running := l.session != nil
 	busy := w.homeTask.busy() || w.modelTask.busy() || w.confirm != ""
-	label, detail := "启动自定义模式", "ChatGPT · "+r.choice.Model
-	switch {
-	case running:
-		label, detail = "重新打开", "ChatGPT · "+l.choice.Model
+	label := "启动自定义模式"
+	if running {
+		label = "重新打开"
+		detail := "当前模型 · " + l.choice.Model + " · ChatGPT 订阅"
 		if target != l.target {
 			detail += " · " + l.target
 		}
-		if !ok || r.choice != l.choice || target != l.target {
-			detail += "（停止后可切换）"
-		}
-	case w.subscription.task.busy():
-		detail = "正在读取本机模型…"
-	case !ok:
-		detail = "选择本机 ChatGPT 订阅模型"
+		ui.Row(c).Gap(7).MaxWidth(510).Children(func() {
+			ui.Icon(c, modelIcon).Size(16, 16).TextColor(c.Theme().Accent)
+			ui.Text(c, detail).MinWidth(0).SingleLine().Tooltip(detail)
+		})
 	}
-	detailRow(c, "自定义模式", detail, func() {
+	ui.Row(c).Gap(10).Children(func() {
 		if running || ok && ready {
-			ui.Button(c.Key("custom-open"), label).Disabled(busy).OnClick(func() { w.launchPortable(target) })
+			footerButton(c.Key("custom-open"), label, browserIcon, true).Disabled(busy).OnClick(func() { w.launchPortable(target) })
 		} else if ready {
-			ui.Button(c.Key("custom-setup"), "配置 ChatGPT").Disabled(busy).OnClick(func() { w.page, w.sourceTab = modelsPage, chatGPTTab })
+			footerButton(c.Key("custom-setup"), "配置 ChatGPT", settingsIcon, true).Disabled(busy).OnClick(func() { w.page, w.sourceTab = modelsPage, chatGPTTab })
 		}
 		if running || l.target != "" && target == l.target {
-			ui.Button(c.Key("custom-stop"), "停止自定义后台").Disabled(busy).OnClick(func() { w.confirm = "custom-stop" })
+			footerButton(c.Key("custom-stop"), "停止自定义后台", stopIcon, false).Disabled(busy).OnClick(func() { w.confirm = "custom-stop" })
 		}
 	})
 	w.ask(c, "custom-stop", "停止自定义后台？", "将保留项目和对话记录。仍有任务运行时不会停止。", "确认停止", w.stopPortableProject)

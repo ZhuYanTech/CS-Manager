@@ -26,6 +26,9 @@ type window struct {
 	win                              *mygo.Window
 	post                             func(func())
 	page, confirm, toast             string
+	appearance                       int
+	feedbackText                     string
+	feedbackUntil                    time.Time
 	homeTask, modelTask, managerTask activity
 	refreshMenu                      func()
 	publishingDownloads              int
@@ -43,7 +46,7 @@ type window struct {
 	subscription *subscriptionSource
 	portable     *portableLauncher
 	library      modelLibrary
-	modelList    ui.ListState
+	modelAnchor  int
 }
 
 type operation int
@@ -127,31 +130,47 @@ func navIcon(path string) *ui.SVG {
 }
 
 var (
-	backIcon    = navIcon("M20 12H4m7-7-7 7 7 7")
 	serviceIcon = navIcon("M3 5h18v10H3z M12 15v5m-5 0h10")
-	scienceIcon = navIcon("M19 5a10 10 0 1 0 0 14 M6 12h4l2-5 3 10 2-5h5")
-	modelsIcon  = navIcon("M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5")
 	updateIcon  = navIcon("M12 3v12 M7 10l5 5 5-5 M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3")
 	starIcon    = navIcon("M12 2l3.1 6.4 7 1-5.1 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5.1-5 7-1z")
 	copyIcon    = navIcon("M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1")
 	editIcon    = navIcon("M4 16 17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1z M14 6l4 4")
 )
 
-func heading(c *ui.Context, title string) {
-	ui.Text(c, title).Role(ui.RoleHeading).FontSize(24).Bold().Grow(1)
+// A short result shares the status line instead of covering actions or the
+// mode hint when switching pages.
+func (w *window) feedbackLine(c *ui.Context) {
+	ui.Text(c.Key("feedback"), w.feedbackText).SingleLine().MinWidth(0).MaxWidth(380).
+		TextAlign(ui.Center).TextColor(accentInk(c.Theme())).FontSize(13).
+		Role(ui.RoleStatus).Tooltip(w.feedbackText)
 }
 
 func (w *window) view(c *ui.Context) {
-	c.SetTheme(managerTheme(c))
-	if w.toast != "" {
-		c.Toast(w.toast)
-		w.toast = ""
-	}
-	if w.page == "" || w.page == homePage {
-		w.home(c)
+	active := w.currentTab()
+	home := active != settingsTab
+	if home {
+		c.SetTheme(launcherTheme(c, w.workspaceMode == localWorkspaceMode))
 	} else {
-		w.settings(c)
+		c.SetTheme(managerTheme(c))
 	}
+	if w.toast != "" {
+		w.feedbackText, w.toast = w.toast, ""
+		w.feedbackUntil = c.Now().Add(4 * time.Second)
+	}
+	if w.feedbackText != "" {
+		if left := w.feedbackUntil.Sub(c.Now()); left > 0 {
+			c.After(left)
+		} else {
+			w.feedbackText = ""
+		}
+	}
+	w.pageFrame(c, active, func() {
+		if home {
+			w.home(c)
+		} else {
+			w.settings(c)
+		}
+	})
 	w.updatePrompt(c)
 }
 
@@ -170,6 +189,8 @@ func main() {
 		return
 	}
 	w := &window{page: homePage, path: managerInitialPath(), library: loadModels(prefsFile())}
+	w.appearance = loadAppearance(w.library.file)
+	mygo.Theme.SetSource(appearances[w.appearance].source)
 	w.desktop()
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

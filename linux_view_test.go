@@ -34,7 +34,7 @@ func TestLinuxControls(t *testing.T) {
 	active, w.state.Running = false, false
 	w.state.Latest = "1.1.0"
 	s.Frame()
-	if s.HasText("停止 CS 后台") || s.HasText("打开浏览器工作区") {
+	if s.HasText("停止 CS 后台") || s.HasText("启动网页端") || s.HasText("打开网页端") {
 		t.Fatal(s.Texts())
 	}
 }

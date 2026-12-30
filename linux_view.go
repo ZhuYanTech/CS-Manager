@@ -40,7 +40,6 @@ func (w *window) doLinux(action string) {
 }
 
 func (w *window) linuxView(c *ui.Context) {
-
 	s := w.state
 	h := s.Linux
 	if h == nil {
@@ -49,7 +48,7 @@ func (w *window) linuxView(c *ui.Context) {
 	busy, installed := w.homeTask.busy(), w.path != ""
 	active := h.Active != nil && *h.Active
 	canInstall := w.ready && s.ChannelAvailable && s.Available && !s.Running && (!installed || h.Active != nil && !active)
-	title, detail := "尚未安装", h.Distro
+	title, detail := "尚未安装", ""
 	if installed {
 		title, detail = "已安装 CS "+s.Installed.Version, serviceStatus(h.Active)
 		if s.Installed.Version == "" {
@@ -58,42 +57,53 @@ func (w *window) linuxView(c *ui.Context) {
 	} else if !s.ChannelAvailable {
 		detail = "官方发布源目前只提供 Linux x64 版本。"
 	}
-	summary(c, title, detail, func() {
+	if h.Distro != "" {
+		ui.Row(c).Gap(8).MaxWidth(510).Children(func() {
+			ui.Icon(c, desktopIcon).Size(16, 16).TextColor(c.Theme().Accent)
+			ui.Text(c, h.Distro).SingleLine().MinWidth(0).Selectable().Tooltip(h.Distro).TextColor(c.Theme().TextMuted)
+		})
+	}
+	runtimeStatus(c, title, detail)
+	canInstallDeps := h.ID == "ubuntu" || h.ID == "debian"
+	if len(h.Missing) > 0 || h.SandboxIssue != "" || h.RuntimeError != "" {
+		// Limit how much space diagnostics can take away from the actions.
+		ui.Column(c).FillWidth().MaxWidth(530).Gap(3).Children(func() {
+			if len(h.Missing) > 0 {
+				note := "缺少依赖  " + strings.Join(h.Missing, "、")
+				if !canInstallDeps {
+					note += "。请用系统包管理器安装后刷新。"
+				}
+				ui.Text(c, note).FillWidth().SingleLine().Tooltip(note).Selectable().TextColor(c.Theme().Warning)
+			}
+			lines := 2
+			if _, height := c.Size(); height < 460 && h.SandboxIssue != "" && h.RuntimeError != "" {
+				lines = 1
+			}
+			for _, issue := range []string{h.SandboxIssue, h.RuntimeError} {
+				if issue != "" {
+					ui.Text(c, issue).FillWidth().FontSize(13).MaxLines(lines).Tooltip(issue).Selectable().Role(ui.RoleAlert)
+				}
+			}
+		})
+	}
+	ui.Row(c).Gap(10).Children(func() {
 		switch {
 		case !installed && canInstall:
-			ui.PrimaryButton(c.Key("install"), "安装官方 CS").Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
+			footerButton(c.Key("install"), "安装官方 CS", packageIcon, true).Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
+		case installed && len(h.Missing) != 0 && canInstallDeps:
+			footerButton(c.Key("deps"), "安装系统依赖", packageIcon, true).Disabled(busy).OnClick(func() { w.doLinux("deps") })
 		case installed && s.Installed.Version == scienceVersion && h.Active != nil && h.SandboxIssue == "" && len(h.Missing) == 0:
 			if h.Desktop {
-				ui.PrimaryButton(c.Key("launch"), "打开浏览器工作区").Disabled(busy).OnClick(func() { w.doLinux("launch") })
+				webLaunchButton(c, active, busy).OnClick(func() { w.doLinux("launch") })
 			} else if !active {
-				ui.PrimaryButton(c.Key("start"), "启动后台").Disabled(busy).OnClick(func() { w.doLinux("start") })
+				footerButton(c.Key("start"), "启动后台", serviceIcon, true).Disabled(busy).OnClick(func() { w.doLinux("start") })
 			}
 		}
+		if installed && active {
+			footerButton(c.Key("stop"), "停止 CS 后台", stopIcon, false).Disabled(busy).OnClick(func() { w.confirm = "linux-stop" })
+		}
+		footerButton(c.Key("check"), "刷新状态", reloadIcon, false).Disabled(busy).OnClick(w.refresh)
 	})
-
-	if installed {
-		detailRow(c, "运行环境", h.Distro, func() {
-			if active {
-				ui.Button(c.Key("stop"), "停止 CS 后台").Disabled(busy).OnClick(func() { w.confirm = "linux-stop" })
-			}
-		})
-	}
-	ui.Button(c.Key("check"), "刷新状态").Disabled(busy).OnClick(w.refresh)
-	for _, issue := range []string{h.SandboxIssue, h.RuntimeError} {
-		if issue != "" {
-			ui.Text(c, issue).FillWidth().Selectable().Role(ui.RoleAlert)
-		}
-	}
-	if len(h.Missing) > 0 {
-		detailRow(c, "缺少依赖", strings.Join(h.Missing, "、"), func() {
-			if installed && (h.ID == "ubuntu" || h.ID == "debian") {
-				ui.Button(c.Key("deps"), "安装系统依赖").Disabled(busy).OnClick(func() { w.doLinux("deps") })
-			}
-		})
-		if h.ID != "ubuntu" && h.ID != "debian" {
-			ui.Text(c, "请用系统包管理器安装上述依赖，再刷新状态。").FillWidth()
-		}
-	}
 	verb := "安装"
 	if installed {
 		verb = "更新"

@@ -29,10 +29,10 @@ func TestLocalWorkspaceShowsActionsForCurrentModelCatalog(t *testing.T) {
 	assertNoChat(t, screen)
 	check("前往设置", true)
 	clickControl(t, screen, ui.RoleButton, "前往设置")
-	if !screen.HasText("系统配置") || screen.HasText("安装管理") || screen.HasText("本机服务") {
+	if !screen.HasText("模型配置") || screen.HasText("安装管理") || screen.HasText("本机服务") {
 		t.Fatal("expected single settings page", screen.Texts())
 	}
-	backToLauncher(t, screen)
+	clickControl(t, screen, ui.RoleRadio, "自定义模式")
 	check("启动 APP", false)
 	check("启动网页端", false)
 	w.catalogBase = w.draft.Base

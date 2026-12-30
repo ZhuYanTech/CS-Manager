@@ -76,14 +76,40 @@ func (w *window) syncDistro() {
 	}
 }
 func (w *window) distroPicker(c *ui.Context) {
-	if len(w.state.WSLLinux) > 1 && w.state.WSLPending == "" {
-		if ui.Select(c.Key("wsl-distro"), &w.path, w.state.WSLLinux).Label("WSL2 发行版").Width(270).Disabled(w.homeTask.busy() || w.confirm != "").Changed() {
+	choose := len(w.state.WSLLinux) > 1 && w.state.WSLPending == ""
+	if !choose && w.path == "" {
+		return
+	}
+	ui.Row(c).Gap(8).MaxWidth(510).Children(func() {
+		ui.Icon(c, desktopIcon).Size(16, 16).TextColor(c.Theme().Accent)
+		if !choose {
+			ui.Text(c, "WSL2 · "+w.path).SingleLine().MinWidth(0).Tooltip(w.path).TextColor(c.Theme().TextMuted)
+			return
+		}
+		ui.Text(c, "WSL2").TextColor(c.Theme().TextMuted)
+		if ui.Select(c.Key("wsl-distro"), &w.path, w.state.WSLLinux).Label("WSL2 发行版").Width(270).Tooltip(w.path).Disabled(w.homeTask.busy() || w.confirm != "").Changed() {
 			w.homeTask = activity{}
 			w.syncDistro()
 		}
-	} else if w.path != "" {
-		ui.Text(c, "WSL2 · "+w.path).TextColor(c.Theme().TextMuted)
+	})
+}
+
+func runtimeStatus(c *ui.Context, title, detail string) {
+	ui.Row(c).Gap(8).MaxWidth(540).Children(func() {
+		ui.Text(c, title).TextColor(c.Theme().TextMuted).SingleLine().Tooltip(title)
+		if detail != "" {
+			ui.Text(c, "·").TextColor(c.Theme().TextMuted)
+			ui.Text(c, detail).SingleLine().MinWidth(0).TextColor(c.Theme().TextMuted).Role(ui.RoleStatus).Tooltip(detail)
+		}
+	})
+}
+
+func webLaunchButton(c *ui.Context, running, busy bool) ui.Element {
+	label := "启动网页端"
+	if running {
+		label = "打开网页端"
 	}
+	return footerButton(c.Key("launch"), label, browserIcon, true).Disabled(busy)
 }
 
 func (w *window) wslView(c *ui.Context) {
@@ -91,15 +117,17 @@ func (w *window) wslView(c *ui.Context) {
 		if current.Distro != w.path {
 			continue
 		}
-		ui.Text(c, "已安装 CS "+current.Version).TextColor(c.Theme().TextMuted)
+		running := current.Running != nil && *current.Running
+		busy := w.homeTask.busy()
+		runtimeStatus(c, "已安装 CS "+current.Version, serviceStatus(current.Running))
 		ui.Row(c).Gap(10).Children(func() {
 			if current.Version == scienceVersion {
-				ui.PrimaryButton(c.Key("launch"), "在浏览器中打开 CS").Disabled(w.homeTask.busy()).OnClick(func() { w.doWSL("launch", current.Distro) })
+				webLaunchButton(c, running, busy).OnClick(func() { w.doWSL("launch", current.Distro) })
 			}
-			if current.Running != nil && *current.Running {
-				ui.Button(c.Key("stop"), "停止 CS 后台").Disabled(w.homeTask.busy()).OnClick(func() { w.confirm = "stop-wsl" })
+			if running {
+				footerButton(c.Key("stop"), "停止 CS 后台", stopIcon, false).Disabled(busy).OnClick(func() { w.confirm = "stop-wsl" })
 			}
-			ui.Button(c.Key("check"), "刷新状态").Disabled(w.homeTask.busy()).OnClick(w.refresh)
+			footerButton(c.Key("check"), "刷新状态", reloadIcon, false).Disabled(busy).OnClick(w.refresh)
 		})
 		w.ask(c, "stop-wsl", "停止 "+current.Distro+" 中的 CS？", "正在运行的任务可能中断，请先保存工作。", "确认停止", func() { w.doWSL("stop", current.Distro) })
 		return

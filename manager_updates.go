@@ -154,20 +154,28 @@ func (w *window) updateIndicator(c *ui.Context) {
 		}
 		c.After(left)
 	}
-	ui.Row(c.Key("manager-update-status")).Gap(5).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("manager-update-status")).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, updateIcon).Size(15, 15).TextColor(c.Theme().Accent)
-		ui.Text(c, text).FontSize(12).SingleLine().TextColor(c.Theme().TextMuted).Role(ui.RoleStatus)
+		ui.Text(c, text).FontSize(12).SingleLine().MinWidth(0).Tooltip(text).TextColor(c.Theme().TextMuted).Role(ui.RoleStatus)
 	})
 }
 
+const releaseNotesURL = "https://github.com/ZhuYanTech/CS-Manager/releases"
+
+var historyIcon = lineIcon(`<path d="M3 4v5h5M3.6 9a9 9 0 1 1 .4 7M12 7v5l3 2"/>`)
+
 func (w *window) about(c *ui.Context) {
 	a, t := &w.managerTask, c.Theme()
-	ui.Column(c.Key("manager-update")).FillWidth().Padding(13, 16).Gap(8).Radius(12).
-		Background(t.Surface.Alpha(.92)).Border(1, t.Border.Alpha(.7)).Children(func() {
+	launchGroup(c.Key("manager-update")).Padding(10, 14).Gap(6).Shrink(0).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Icon(c, updateIcon).Size(18, 18).TextColor(t.Accent)
 			ui.Text(c, "系统更新").FontSize(16).Bold()
-			ui.Text(c, "v"+strings.TrimSpace(buildVersion)).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, "v"+strings.TrimSpace(buildVersion)).FontSize(13).TextColor(t.TextMuted)
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, historyIcon).Size(14, 14).TextColor(t.Accent)
+				ui.Link(c.Key("release-notes"), "更新日志", releaseNotesURL).FontSize(13).Tooltip("在 GitHub 查看各版本的更新日志")
+			})
+			ui.Spacer(c)
 			ui.Text(c, "自动检查更新").FontSize(13)
 			auto := !w.updatesOff
 			if ui.Switch(c.Key("manager-auto"), &auto).Label("自动检查更新").Changed() {
@@ -194,14 +202,14 @@ func (w *window) about(c *ui.Context) {
 			if a.busy() {
 				ui.Spinner(c).Label("正在处理")
 			}
-			ui.Text(c, status).FontSize(13).TextColor(color).Grow(1).Role(ui.RoleStatus)
-			ui.Button(c.Key("npm-check"), "检查更新").Disabled(a.busy()).OnClick(w.checkManager)
+			ui.Text(c, status).FontSize(13).TextColor(color).Grow(1).MinWidth(0).MaxLines(2).Tooltip(status).Role(ui.RoleStatus)
+			iconButton(c.Key("npm-check"), "检查更新", reloadIcon, false).Height(30).Shrink(0).Disabled(a.busy()).OnClick(w.checkManager)
 			if w.npmAvailable || w.restartVersion != "" {
 				label := "通过 npm 更新"
 				if w.restartVersion != "" {
 					label = "立即重启"
 				}
-				ui.PrimaryButton(c.Key("npm-update"), label).Disabled(a.busy()).OnClick(func() { w.promptPending = true })
+				iconButton(c.Key("npm-update"), label, updateIcon, true).Height(30).Shrink(0).Disabled(a.busy()).OnClick(func() { w.promptPending = true })
 			}
 		})
 	})

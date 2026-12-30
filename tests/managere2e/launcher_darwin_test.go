@@ -23,6 +23,15 @@ func (nodes tree) checked(label string) bool {
 	return slices.Contains(nodes.label(label).States, "checked")
 }
 
+func (nodes tree) onPage(page string) bool {
+	for _, label := range []string{"原生模式", "自定义模式", "系统配置"} {
+		if nodes.label(label).Bounds.Height <= 0 || nodes.checked(label) != (page == label) {
+			return false
+		}
+	}
+	return true
+}
+
 var durationMS = regexp.MustCompile(`[0-9]+\s*ms\b`)
 
 func (nodes tree) reportsLatency() bool {
@@ -31,15 +40,27 @@ func (nodes tree) reportsLatency() bool {
 
 func (m *manager) customHome() {
 	m.t.Helper()
-	m.pressLabel("返回首页")
+	m.pressLabel("自定义模式")
 	m.until("custom launcher", func(nodes tree) bool {
-		return nodes.enabled("settings").ID != "" && nodes.checked("自定义模式")
+		return nodes.onPage("自定义模式") && nodes.label("跟随系统").ID != ""
 	})
+}
+
+func (m *manager) checkSettings() {
+	m.t.Helper()
+	m.until("settings open on model configuration", func(nodes tree) bool {
+		return nodes.onPage("系统配置") && nodes.label("模型配置").ID != "" && nodes.label("系统更新").ID != ""
+	})
+	nodes := m.nodes()
+	for _, label := range []string{"设置", "返回首页", "外观", "跟随系统", "浅色", "深色"} {
+		m.require(nodes.label(label).ID == "", "unexpected control on settings page: "+label)
+	}
 }
 
 func (m *manager) editAPI() {
 	m.t.Helper()
-	m.press("settings")
+	m.pressLabel("系统配置")
+	m.checkSettings()
 	if !m.nodes().checked("模型库") {
 		m.pressLabel("模型库")
 	}
@@ -65,10 +86,15 @@ func (m *manager) checkLauncher() {
 	m.t.Helper()
 	m.checkNoChat()
 	nodes := m.nodes()
-	for _, label := range []string{"原生模式", "自定义模式"} {
-		m.require(nodes.label(label).Bounds.Height > 0, "missing launcher mode: "+label)
+	m.require(nodes.label("启动 Claude").ID == "", "retired Claude desktop entry on launcher")
+	if app, web := nodes.label("启动 APP"), nodes.label("启动网页端"); app.ID != "" && web.ID != "" {
+		m.require(app.Bounds == web.Bounds, "unequal desktop and browser launch targets")
 	}
-	for _, label := range []string{"API Key", "Base URL", "获取模型", "选择应用…", "检查版本", "管理器更新"} {
+	m.require(nodes.onPage("原生模式") || nodes.onPage("自定义模式"), "invalid launcher navigation")
+	for _, label := range []string{"跟随系统", "浅色", "深色"} {
+		m.require(nodes.label(label).Bounds.Height > 0, "missing appearance option: "+label)
+	}
+	for _, label := range []string{"设置", "返回首页", "模型配置", "系统更新", "API Key", "Base URL", "获取模型", "选择应用…", "检查版本", "管理器更新"} {
 		m.require(nodes.label(label).ID == "", "settings exposed on launcher: "+label)
 	}
 }
@@ -98,14 +124,27 @@ func (m *manager) customAPICatalog() {
 	m.capture(m.main, "manager-library")
 }
 
+func (m *manager) captureLauncher(name string) {
+	if m.evidence != "" {
+		// Selection updates before the launcher's 320 ms color transition ends.
+		time.Sleep(400 * time.Millisecond)
+		m.capture(m.main, name)
+	}
+}
+
 func (m *manager) launcher(inspect, compact bool) map[string]any {
 	m.until("native launcher", func(nodes tree) bool {
-		return nodes.enabled("settings").ID != "" && nodes.checked("原生模式") && !slices.Contains(nodes.label("自定义模式").States, "disabled")
+		return nodes.onPage("原生模式") && !slices.Contains(nodes.label("自定义模式").States, "disabled")
 	})
 	bounds := m.window("content").Bounds
+	m.require(m.nodes().checked("跟随系统"), "first launch should follow system appearance")
+	appearance := "浅色"
 	if compact {
 		m.require(bounds.Width == 620 && bounds.Height == 444, "unexpected minimum window size")
+		appearance = "深色"
 	}
+	m.pressLabel(appearance)
+	m.until("launcher appearance", func(nodes tree) bool { return nodes.checked(appearance) })
 	m.checkLauncher()
 	if inspect {
 		m.until("installed launcher", func(nodes tree) bool {
@@ -116,21 +155,29 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 		nodes := m.nodes()
 		m.require(nodes.enabled("workspace-window").ID == "" && nodes.enabled("workspace-browser").ID == "", "launch enabled without an installed bundle")
 	}
-	m.capture(m.main, "manager-official")
-	m.pressLabel("自定义模式")
-	m.until("mode switch", func(nodes tree) bool { return nodes.checked("自定义模式") })
+	m.captureLauncher("manager-official")
+	m.pressLabel("系统配置")
+	m.checkSettings()
+	m.pressLabel("原生模式")
+	m.until("native appearance after settings", func(nodes tree) bool {
+		return nodes.onPage("原生模式") && nodes.checked(appearance)
+	})
+	m.customHome()
+	m.require(m.nodes().checked(appearance), "appearance changed when switching modes")
+	m.pressLabel("跟随系统")
+	m.until("restore system appearance", func(nodes tree) bool { return nodes.checked("跟随系统") })
+	m.pressLabel(appearance)
+	m.until("custom appearance", func(nodes tree) bool { return nodes.checked(appearance) })
 	m.checkLauncher()
-	m.capture(m.main, "manager-custom")
+	m.captureLauncher("manager-custom")
 	if inspect {
 		m.press("configure-models")
 	} else {
-		m.press("settings")
+		m.pressLabel("系统配置")
 	}
-	m.until("settings open on model configuration", func(nodes tree) bool {
-		return nodes.label("返回首页").ID != "" && nodes.label("模型配置").ID != "" && nodes.label("ChatGPT").ID != ""
-	})
+	m.checkSettings()
 	nodes := m.nodes()
-	for _, label := range []string{"系统配置", "模型库", "Magpie", "系统更新", "自动检查更新", "检查更新"} {
+	for _, label := range []string{"模型库", "Magpie", "ChatGPT", "更新日志", "自动检查更新", "检查更新"} {
 		m.require(nodes.label(label).ID != "", "missing settings entry: "+label)
 	}
 	for _, label := range []string{"本机服务", "安装管理", "管理器更新"} {
@@ -148,7 +195,7 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 	m.until("read-only subscription latency", func(nodes tree) bool {
 		return nodes.enabled("subscription-test").ID != "" && nodes.reportsLatency() && nodes.mentions("1 个模型")
 	})
-	m.capture(m.main, "manager-subscription")
+	m.captureLauncher("manager-subscription")
 	m.pressLabel("Magpie")
 	m.field("gateway-url")
 	m.until("gateway catalog", func(nodes tree) bool { return nodes.mentions("12 个模型") && nodes.reportsLatency() })
@@ -209,7 +256,7 @@ func (m *manager) configuredHome(inspect bool) {
 		m.require(nodes.enabled("install").ID != "" && nodes.enabled("workspace-window").ID == "" &&
 			nodes.enabled("workspace-browser").ID == "", "configured custom mode lost its installation requirement")
 	}
-	m.capture(m.main, "manager-configured")
+	m.captureLauncher("manager-configured")
 }
 
 func (m *manager) enterKey(value string) {
@@ -322,7 +369,7 @@ func (m *manager) launchEntry(key string) node {
 	var entry node
 	m.until(key, func(nodes tree) bool {
 		entry = nodes.enabled(key)
-		return entry.ID != "" && nodes.checked("自定义模式") && !nodes.checked("原生模式")
+		return entry.ID != "" && nodes.onPage("自定义模式")
 	})
 	return entry
 }

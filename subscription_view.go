@@ -48,7 +48,7 @@ func effortLabel(e string) string {
 	case "persistent":
 		return "持续"
 	case "":
-		return "模型默认"
+		return "默认值"
 	default:
 		return e
 	}
@@ -70,8 +70,12 @@ func (w *window) subscriptionView(c *ui.Context) {
 	s, t := w.subscription, c.Theme()
 	busy := s.task.busy() || w.modelTask.busy() || w.confirm != ""
 	connected := len(s.catalog.Models) != 0
-	ui.Column(c.Key("subscription")).FillWidth().Gap(9).Children(func() {
-		ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+	panel := ui.Column(c.Key("subscription")).FillWidth().Gap(settingsGap(c) + 3)
+	if connected {
+		panel.Grow(1).Justify(ui.SpaceBetween)
+	}
+	panel.Children(func() {
+		ui.Column(c).FillWidth().Gap(settingsGap(c)).Padding(settingsGap(c)+3, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, "ChatGPT 账号").FontSize(15).Bold()
@@ -91,7 +95,7 @@ func (w *window) subscriptionView(c *ui.Context) {
 				if s.cancel != nil {
 					ui.Button(c.Key("subscription-stop"), "取消").OnClick(s.cancel)
 				} else {
-					ui.Button(c.Key("subscription-test"), "测试连接").Disabled(busy).OnClick(func() { w.refreshSubscription(false) })
+					iconButton(c.Key("subscription-test"), "测试连接", modelProbeIcon, false).Disabled(busy).OnClick(func() { w.refreshSubscription(false) })
 				}
 			})
 			if !connected {
@@ -113,7 +117,9 @@ func (w *window) subscriptionView(c *ui.Context) {
 			}
 		})
 		if !connected {
-			s.task.feedback(c)
+			if s.task.notice != "" {
+				ui.Row(c).FillWidth().Gap(7).Children(func() { modelNotice(c, "", s.task) })
+			}
 			return
 		}
 		ids := make([]string, len(s.catalog.Models))
@@ -121,7 +127,7 @@ func (w *window) subscriptionView(c *ui.Context) {
 			ids[i] = m.ID
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, "模型").Width(74)
+			ui.Text(c, "模型")
 			picker := ui.Select
 			if len(ids) > 10 {
 				picker = ui.Combobox
@@ -129,11 +135,9 @@ func (w *window) subscriptionView(c *ui.Context) {
 			if picker(c.Key("subscription-model"), &s.model, ids).Label("订阅模型").Grow(1).MinWidth(0).Disabled(busy).Changed() {
 				s.selectModel(s.model, "")
 			}
-		})
-		m := s.current()
-		if len(m.Efforts) > 0 {
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, "推理强度").Width(74)
+			m := s.current()
+			if len(m.Efforts) > 0 {
+				ui.Text(c, "推理强度").MarginStart(8)
 				options := make([]string, 0, len(m.Efforts)+1)
 				values := m.Efforts
 				if m.DefaultEffort == "" {
@@ -143,37 +147,28 @@ func (w *window) subscriptionView(c *ui.Context) {
 					options = append(options, effortLabel(e))
 				}
 				label := effortLabel(s.effort)
-				if ui.Select(c.Key("subscription-effort"), &label, options).Label("推理强度").Grow(1).MinWidth(0).Disabled(busy).Changed() {
+				// Reserve three Chinese characters plus the Select chevron and border.
+				textWidth, _ := c.MeasureText(0, ui.Span{Text: effortLabel("")})
+				pad, gap, arrow := t.Space(2), t.Space(1), t.Space(2.5)
+				width := textWidth + 2*(pad+1) + gap + arrow
+				effort := ui.Select(c.Key("subscription-effort"), &label, options).Label("推理强度")
+				effort.Padding(t.Space(1.5), pad).Gap(gap).MinWidth(0).Width(width).Shrink(0).Disabled(busy)
+				if effort.Changed() {
 					if i := slices.Index(options, label); i >= 0 {
 						s.effort = values[i]
 						s.task = activity{}
 					}
 				}
-			})
-		}
-		note := "通过本机 Codex 读取账号和模型目录，测速不会发送对话。"
+			}
+		})
+		note := "通过本机 Codex 读取模型目录，测速不会发送对话。"
 		switch runtime.GOOS {
 		case "windows":
 			note = "使用 Windows 主机的 Codex 登录。测速不会发送对话。"
 		case "linux":
 			note = "使用 Linux 主机的 Codex 登录。测速不会发送对话。"
 		}
-		ui.Text(c, note).FillWidth().LineHeight(1.45).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			ui.Spacer(c)
-			preferred := len(w.library.items) > 0 && w.library.items[0] == s.preference()
-			label := "设为首选"
-			if preferred {
-				label = "已设为首选"
-			}
-			ui.Button(c.Key("subscription-prefer"), label).Disabled(preferred || busy || m.ID == "" || w.library.loadErr != nil).OnClick(w.preferSubscription)
-
-		})
-		s.task.feedback(c)
-		if w.library.loadErr != nil {
-			ui.Text(c, "模型库无法读取，请先在模型库中重新读取配置。").FillWidth().Role(ui.RoleAlert)
-		} else if w.modelTask.operation == changing {
-			w.modelTask.feedback(c)
-		}
+		preferred := len(w.library.items) > 0 && w.library.items[0] == s.preference()
+		w.preferRow(c, "subscription-prefer", note, s.task, preferred, busy || s.current().ID == "", w.preferSubscription)
 	})
 }

@@ -332,7 +332,7 @@ func (w *window) modelPickerView(c *ui.Context) {
 				return
 			}
 			ui.Text(c, "暂无可用模型").TextColor(t.TextMuted)
-			ui.Button(c.Key("configure-models"), "前往设置").OnClick(w.openSettings)
+			footerButton(c.Key("configure-models"), "前往设置", settingsIcon, false).OnClick(w.openSettings)
 		})
 		return
 	}
@@ -362,7 +362,7 @@ func (w *window) modelPickerView(c *ui.Context) {
 	})
 	sel.Popup(func(panel ui.Element) {
 		panel.Width(trigger.Bounds().W).MaxHeight(248).Padding(4).Radius(10).Background(t.Background).Border(1, t.Border)
-		ui.Scroll(c).FillWidth().Shrink(1).Children(func() {
+		ui.Scroll(c).Scrollbars(false).FillWidth().Shrink(1).Children(func() {
 			for _, group := range groups {
 				ui.Text(c, group.label).Padding(8, 10, 4).SingleLine().FontSize(12).Bold().TextColor(t.TextMuted).Tooltip(group.label)
 				for _, option := range group.options {
@@ -377,7 +377,7 @@ func (w *window) modelPickerView(c *ui.Context) {
 						label := option.String()
 						ui.Text(c, label).SingleLine().MinWidth(0).Grow(1).Tooltip(label)
 						if ready && p == v {
-							ui.Text(c, "✓")
+							ui.Icon(c, checkIcon).Size(16, 16)
 						}
 					})
 				}

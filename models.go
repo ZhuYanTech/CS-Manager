@@ -201,11 +201,15 @@ func saveModels(file string, items []modelPrefs) error {
 	if len(b) > maxPrefsSize {
 		return errors.New("模型配置超过 1 MiB，请移除不再使用的模型。")
 	}
+	return writePreference(file, b)
+}
+
+func writePreference(file string, b []byte) error {
 	d := filepath.Dir(file)
 	if err := os.MkdirAll(d, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(d, ".models-*")
+	f, err := os.CreateTemp(d, ".preference-*")
 	if err != nil {
 		return err
 	}

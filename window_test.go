@@ -97,7 +97,7 @@ func TestNavigationAndModelLibrary(t *testing.T) {
 			t.Fatal(w.modelTask)
 		}
 	}
-	clickControl(t, s, ui.RoleButton, "设置")
+	clickControl(t, s, ui.RoleRadio, "系统配置")
 	assertNoChat(t, s)
 	if w.page != modelsPage || !s.HasText("获取模型") || s.HasText("正在检查版本…") {
 		t.Fatal(s.Texts())

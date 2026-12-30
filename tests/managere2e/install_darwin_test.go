@@ -98,10 +98,12 @@ func (m *manager) testOfflineInstall() map[string]any {
 	m.capture(m.main, "install-complete")
 	installed := m.verifyInstallation(app)
 
-	m.press("settings")
-	m.until("settings", func(nodes tree) bool { return nodes.mentions("系统配置") })
-	m.pressLabel("返回首页")
-	m.until("verified launch controls", func(nodes tree) bool { return nodes.enabled("workspace-window").ID != "" && nodes.mentions("0.1.76") })
+	m.pressLabel("系统配置")
+	m.checkSettings()
+	m.pressLabel("原生模式")
+	m.until("verified launch controls", func(nodes tree) bool {
+		return nodes.onPage("原生模式") && nodes.enabled("workspace-window").ID != "" && nodes.mentions("0.1.76")
+	})
 	m.require(os.SameFile(installed, m.verifyInstallation(app)), "version check replaced the installed app")
 	m.capture(m.main, "install-rechecked")
 	m.field("workspace-window")

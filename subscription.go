@@ -147,6 +147,7 @@ func (w *window) preferSource(p modelPrefs, key localmodel.APIKey, status *activ
 			w.retainKeys(next)
 			w.rememberKey(p, key)
 			m.items = next
+			w.modelAnchor = 0
 			w.applyPreferred()
 			w.toast = "已设为首选模型"
 		}, nil
