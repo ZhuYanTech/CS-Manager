@@ -37,7 +37,17 @@ find_release() {
 release=$(find_release)
 if [[ "$release" == '{}' ]]; then
   gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" "${notes[@]}"
-  release=$(find_release)
+  # The releases list can still contain the pre-create snapshot. Retry only
+  # the read, never the creation or an upload with an unknown outcome.
+  for delay in 0 1 2 4 8 15; do
+    if (( delay )); then sleep "$delay"; fi
+    release=$(find_release)
+    if [[ "$release" != '{}' ]]; then break; fi
+  done
+  if [[ "$release" == '{}' ]]; then
+    echo "Created draft $TAG is not visible yet. Re-run failed jobs to resume." >&2
+    exit 1
+  fi
 fi
 
 check_assets() {

@@ -16,6 +16,11 @@ function fakeGitHub() {
   const release = releases[0];
   if (args[0] === 'api' && args[1] === '--paginate') {
     if (FAILURE === 'network') process.exit(1);
+    if (FAILURE === 'delayed' && release && !fs.existsSync(STATE + '.stale')) {
+      fs.writeFileSync(STATE + '.stale', '1');
+      console.log('[]');
+      return;
+    }
     console.log(JSON.stringify(releases));
     return;
   }
@@ -97,4 +102,11 @@ test('GitHub release resumes a partial upload and rejects conflicting binaries',
   const conflict = run();
   assert.notEqual(conflict.status, 0);
   assert.doesNotMatch(conflict.log, /release (create|upload)|PATCH/);
+  fs.writeFileSync(STATE, '[]');
+  const delayed = run('delayed');
+  assert.equal(delayed.status, 0, delayed.stderr);
+  assert.equal(delayed.output, success.output);
+  assert.equal(delayed.log.match(/release create/g).length, 1);
+  assert.equal(delayed.log.match(/release upload/g).length, 1);
+  assert.equal(delayed.log.match(/api --paginate/g).length, 3);
 });
