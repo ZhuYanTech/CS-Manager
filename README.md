@@ -20,7 +20,7 @@
 
 ## 安装和更新 CS Manager
 
-安装与主机架构匹配的 Node.js 20 或更高版本。在 Windows 上请打开 **Windows PowerShell** 执行命令。npm 包约 350 MB，包含三平台管理器、启动器和 Claude Science 0.1.76 的原始安装文件分片。
+安装与主机架构匹配的 Node.js 20 或更高版本。在 Windows 上请打开 **Windows PowerShell** 执行命令。管理器的 npm 包约 42 MB，包含三平台程序和启动器。安装或更新管理器不会下载 Claude Science，无需登录 npm。
 
 ```sh
 npm install --global --ignore-scripts @zhuyan-tech/cs-manager
@@ -28,7 +28,7 @@ cs-manager --version
 cs-manager
 ```
 
-首次启动会检测本机的 Claude Science。未安装时点「一键安装」，检测到可升级的旧版时点「一键更新」。确认后可查看进度，校验成功后自动进入首页。详见[安装与启动 Claude Science](#安装与启动-claude-science)。
+首次启动会检测本机的 Claude Science。未安装时点「一键安装」，检测到可升级的旧版时点「一键更新」。确认后才获取当前平台的安装文件并显示进度，安装成功后自动进入首页。详见[安装与启动 Claude Science](#安装与启动-claude-science)。
 
 ### 更新 CS Manager
 
@@ -51,7 +51,9 @@ cs-manager
 <details>
 <summary>从旧包 @cretu/cs-manager 迁移，或使用离线安装包</summary>
 
-通过旧版本地安装包全局安装的用户需手动切换一次包名。先保留旧安装包，在空目录运行 `npm pack @zhuyan-tech/cs-manager@latest --ignore-scripts`，或从 [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) 下载新版 `.tgz` 并核对 `SHA256SUMS`。
+通过旧版本地安装包全局安装的用户需手动切换一次包名。先保留旧安装包，在空目录运行 `npm pack @zhuyan-tech/cs-manager@latest --ignore-scripts`，或从 [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) 下载管理器 `.tgz` 并核对同一发布的 `SHA256SUMS`。
+
+如需同时离线安装 Claude Science，可使用 [GitHub v1.6.0](https://github.com/ZhuYanTech/CS-Manager/releases/tag/v1.6.0) 保留的完整 `.tgz`（约 350 MB），或为轻量包[预备对应平台的原包](docs/local-workspace.md#原包校验与离线安装)。**v1.6.0 的 GitHub 完整包与 npm 轻量包同名，大小和校验值不同。**
 
 确认文件就绪后完全退出管理器。在安装包所在目录执行以下命令，按实际版本替换文件名。首次离线安装可跳过卸载步骤。
 
@@ -86,7 +88,7 @@ API Key 和网关密钥仅保留在管理器内存中。退出后需重新填写
 
 两种模式都使用 **0.1.76，构建 `806773b6`**。安装检测在本机完成，不依赖官方更新清单。升级前请保存工作，退出旧应用并停止后台。确认后只更新程序，保留项目。遇到无法验证或更高版本的安装时，请先检查现有文件，管理器不会自动降级。
 
-npm 启动器按平台读取 [原包分片](npm/assets/runtime)，合并后校验文件大小和 SHA-256。Windows 和 Linux 共用 Linux x64 原包。使用 GitHub Release 的单独程序时，请另备[官方原包](docs/local-workspace.md#原包校验与离线安装)或联网从官方固定地址获取。离线安装仅覆盖 Claude Science 本身，系统依赖、登录和远程模型可能仍需联网。
+安装时先查找[本机原包或离线分片](docs/local-workspace.md#原包校验与离线安装)，缺少时从 npm 的 `@zhuyan-tech/cs-runtime` 获取固定版本。若 npm 无法连接，可从官方固定地址下载。Windows 和 Linux 共用 Linux x64 原包。文件大小或 SHA-256 校验失败会停止安装。系统依赖、登录和远程模型可能仍需联网。
 
 ### macOS
 
@@ -125,9 +127,13 @@ Mac 应用位于 `dist/CS Manager.app`，各平台分发文件位于 `npm/assets
 
 `main` 推送和拉取请求触发[三平台检查](.github/workflows/ci.yml)。仅改 Markdown 时跳过，同一分支或拉取请求只保留最新检查。日常检查不打正式包。
 
-Linux 任务直接从仓库的 `npm/assets/runtime/linux-x64/*.part` 合并原包，校验 SHA-256 后测试自定义模式和 WSL2 转发程序。测试样本无需缓存或联网下载，缺少样本或跳过核心用例会使检查失败。仅每周二、五的定时任务额外从官方固定地址安装 0.1.76，验证下载及后台启停。
+仅每周二、五的定时任务使用官方 0.1.76 实测 Linux 安装、后台启停、自定义模式和 WSL2 转发程序。日常检查无需下载原包。
+
+Claude Science 分片由独立的 `@zhuyan-tech/cs-runtime` 包保存，详见[分片与打包步骤](docs/local-workspace.md#验证分片与离线安装)。Git 不跟踪分片，发布管理器时无需重新打包或发布这些文件。
 
 ### 发布新版本
+
+从 v1.6.0 之后的版本起，GitHub 和 npm 默认共用同一份轻量管理器包。GitHub v1.6.0 保留原始离线包、三个平台的独立程序和 `SHA256SUMS`。
 
 1. 同步更新 `VERSION` 和 `npm/package.json`，在 `docs/releases/<版本号>.md` 添加说明，合入 `main`。由仓库管理员给该提交推送 `vX.Y.Z` 标签。
 2. [Release](.github/workflows/release.yml) 按队列逐个发布。校验标签、提交来源和版本后，macOS 构建三平台程序并打一次包。三端离线安装同一份 `.tgz`，核对启动器和版本。
@@ -141,3 +147,5 @@ Linux 任务直接从仓库的 `npm/assets/runtime/linux-x64/*.part` 合并原�
 优先在原运行中选择 **Re-run failed jobs**。同一次运行重试会复用已上传的安装包，保留期为 30 天。工作流补传缺失的文件，跳过摘要相同的版本。摘要冲突或版本回退时会停止，请核对原构建记录。
 
 若 GitHub Release 已公开，可从 `main` 手动运行 Release，提供标签和从受信构建独立取得的 `.tgz` SHA-256。此路径校验并使用原包，按需补发、验证或完成 `latest` 切换，无需重新打标签。
+
+只有同一版本需要单独构建 npm 发行包时才勾选 `npm_only`。此时仍需提供现有 GitHub Release 整包的 SHA-256，工作流会核对公开文件和版本，再从 `main` 构建并测试轻量包。此操作保留原标签和全部 GitHub 附件，无法覆盖 npm 已发布的版本。

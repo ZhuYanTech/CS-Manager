@@ -15,11 +15,8 @@ import (
 // The digest is for the original arm64 ZIP, not an extracted or re-packed
 // app. Trust neither a sidecar checksum nor a version supplied by a file.
 const (
-	officialArchiveBuild  = scienceBuild
-	officialArchiveName   = "Claude-Science-Desktop-darwin-arm64.zip"
-	officialArchiveURL    = releaseBase + officialArchiveBuild + "/" + officialArchiveName
-	officialArchiveSize   = 207663498
-	officialArchiveSHA256 = "c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb"
+	officialArchiveBuild = scienceBuild
+	officialArchiveURL   = releaseBase + officialArchiveBuild + "/" + officialArchiveName
 )
 
 func officialArchivePath() (string, error) {
@@ -98,6 +95,14 @@ func stageMacArchive(ctx context.Context, r officialRelease, dest io.Writer, rep
 	err = copyOfficialArchive(ctx, dest)
 	if r.fromArchive || !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	src, err := npmArchive(ctx, officialArchiveName, report)
+	if err != nil {
+		return err
+	}
+	if src != nil {
+		defer src.Close()
+		return copyPinnedArchive(ctx, dest, src)
 	}
 	res, err := getRelease(ctx, officialArchiveURL)
 	if err != nil {

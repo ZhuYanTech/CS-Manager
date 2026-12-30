@@ -23,6 +23,16 @@ func (report installReport) send(percent int, detail string) {
 	}
 }
 
+// A second source may restart the transfer from byte zero. The same callback
+// is also used to verify the staged bytes before publishing the installation.
+func (report installReport) advancing() installReport {
+	highest := 0
+	return func(percent int, detail string) {
+		highest = max(highest, percent)
+		report.send(highest, detail)
+	}
+}
+
 type installWriter struct {
 	ctx            context.Context
 	dest           io.Writer

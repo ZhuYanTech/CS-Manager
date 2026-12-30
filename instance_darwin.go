@@ -113,26 +113,19 @@ func controlInstance(ctx context.Context, cli, action string) error {
 	return nil
 }
 
-func verifiedInstanceCLI(ctx context.Context, app string, installIfMissing bool) (string, error) {
-	if installIfMissing {
-		if _, err := os.Lstat(app); errors.Is(err, os.ErrNotExist) {
-			if _, err = installMacRelease(ctx, app, "", true); err != nil {
-				return "", fmt.Errorf("安装官方 CS 失败：%w", err)
-			}
-		}
-	}
+func verifiedInstanceCLI(app string, stop bool) (string, error) {
 	id, err := identifyApp(app)
 	if err != nil {
 		return "", err
 	}
-	if !id.Official {
-		return "", errors.New("请先在首页的 Claude Science 一行安装官方签名版本")
+	if !id.Official || !stop && id != pinnedSource() {
+		return "", errors.New("请在首页确认安装官方 Claude Science " + scienceVersion)
 	}
 	return bundledCLI(app)
 }
 
 func localInstanceAction(ctx context.Context, app, action string) error {
-	cli, err := verifiedInstanceCLI(ctx, app, action != "stop")
+	cli, err := verifiedInstanceCLI(app, action == "stop")
 	if err != nil {
 		return err
 	}

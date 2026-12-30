@@ -133,24 +133,28 @@ Windows 主机负责订阅请求，模型目录、消息、附图和工具结果
 
 ## 原包校验与离线安装
 
-### 使用 npm 安装包
+### 需要准备哪些文件
 
-从 [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) 下载约 350 MB 的 `.tgz`，核对同一发布中的 `SHA256SUMS`，然后[从本地 npm 安装包安装](../README.md#安装和更新-cs-manager)。运行 `cs-manager` 并在首页确认安装。也可使用 `cs-manager check-update` 查看本机状态，执行 `cs-manager install` 安装 Claude Science。
+- **联网安装**。安装或更新约 42 MB 的 `@zhuyan-tech/cs-manager` 即可。确认安装或升级 Claude Science 时，管理器优先读取本机文件，缺少时获取当前平台的固定版本 `@zhuyan-tech/cs-runtime`，无需登录 npm。若 npm 无法连接，可从下表的官方固定地址下载。
+- **离线安装管理器和 Claude Science**。从 [GitHub v1.6.0](https://github.com/ZhuYanTech/CS-Manager/releases/tag/v1.6.0) 下载保留的完整 `.tgz`（约 350 MB），核对该页的 `SHA256SUMS` 后[从本地安装](../README.md#安装和更新-cs-manager)。该归档含两套原包分片，与 npm 上同名的轻量包校验值不同。
+- **已有轻量包或独立程序**。离线前只需按下表准备当前平台的官方原包，放到[本机归档目录](#本机归档目录)。Windows 使用 Linux x64 原包，文件放在 Windows 主机上。
 
-源码和 npm 包保留了 Anthropic 官方 Claude Science **0.1.76**（构建 `806773b6`）的两份原始文件，按每片最多 48 MiB 保存。以下链接指向官方固定来源。表中的字节数及 SHA-256 对应合并后的完整原包。
+运行 `cs-manager` 并在首页确认安装，或用 `cs-manager check-update` 查看本机状态，再执行 `cs-manager install`。离线前请备好系统依赖。启用 WSL2、安装 Ubuntu、补装 Linux 软件包、登录和访问远程模型可能需要联网。
+
+### 官方原包与校验值
+
+Claude Science **0.1.76** 的构建号为 `806773b6`。下表的字节数和 SHA-256 对应完整原包。
 
 | 平台 | 官方原包 | 字节数 | SHA-256 |
 | --- | --- | ---: | --- |
 | macOS arm64 | [Claude-Science-Desktop-darwin-arm64.zip](https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/806773b6/Claude-Science-Desktop-darwin-arm64.zip) | 207,663,498 | `c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb` |
 | Linux x64 / Windows WSL2 | [operon-linux-x64](https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/806773b6/operon-linux-x64) | 170,195,120 | `f13ccc0e22d92983f5fbf558360cd213cd8629694f00565aa09e281d03f058a0` |
 
-管理器只合并当前平台所需的分片。Mac 还会验证应用签名、版本和固定指纹。Windows 在主机校验后，通过标准输入将原包传给所选 WSL2 发行版，在 Linux 内再次核对哈希。若内置分片缺失或校验失败，请重新安装完整的 npm 包。
+管理器检查原包大小和 SHA-256，校验失败会停止安装。Mac 还会验证应用签名、版本和固定指纹。Windows 在主机校验后，通过标准输入将原包传给所选 WSL2 发行版，在 Linux 内再次核对哈希。
 
-离线安装需要预先备好系统依赖。启用 WSL2、安装 Ubuntu、补装 Linux 软件包以及登录、访问远程模型可能需要联网。原生模式仍受官方服务与账号权限限制。
+### 本机归档目录
 
-### 使用独立下载的管理器
-
-GitHub Release 中单独下载的管理器程序未内嵌原包。可将对应平台的完整文件放到下表所列目录，保留原始文件名。找不到本地归档时，管理器会尝试上表中的官方固定地址。校验失败时停止安装。不要重新压缩 ZIP、使用其他构建或用符号链接代替原文件。
+保留原始文件名。不要重新压缩 ZIP、使用其他构建或用符号链接代替原文件。
 
 | 系统 | 原包存放目录 |
 | --- | --- |
@@ -176,7 +180,22 @@ shasum -a 256 "$archive_dir/$zip_name"
 
 ### 验证分片与离线安装
 
-第一条命令校验两套分片的数量、长度和合并后的 SHA-256。第二条命令按运行平台在临时目录验证 Mac 应用安装或 Linux 原包重建。Windows 使用相同的 Linux 原包，无需更改 WSL2 配置。
+以下步骤供维护原包时使用。分片不纳入 Git，也不随管理器构建或重复发布。`@zhuyan-tech/cs-runtime` 的三个固定版本分别存放以下文件，每片最多 48 MiB。
+
+| 版本 | 平台 | 分片 |
+| --- | --- | --- |
+| `0.1.76-darwin-arm64.1` | macOS arm64 | `00.part`、`01.part` |
+| `0.1.76-darwin-arm64.2` | macOS arm64 | `02.part` 至 `04.part` |
+| `0.1.76-linux-x64.1` | Linux x64、Windows WSL2 | `00.part` 至 `03.part` |
+
+将两份完整原包放入同一目录，用实际路径替换示例中的原包目录和新输出目录。第一条命令拆分原包并核对长度和 SHA-256。已有离线分片时可跳过，用分片根目录替换 `npm/assets/runtime`。第二条命令生成三个独立的静态包。
+
+```sh
+node npm/scripts/runtime.js /path/to/0.1.76-806773b6
+node npm/scripts/pack-runtime.js npm/assets/runtime /path/to/new-output
+```
+
+分片位于 `npm/assets/runtime` 时，可单独验证分片并在临时目录测试 Mac 应用安装或 Linux 原包重建。缺少分片时安装测试会跳过。Windows 使用相同的 Linux 原包，无需更改 WSL2 配置。
 
 ```sh
 node -e "require('./npm/scripts/runtime.js').verifyRuntime('npm/assets/runtime')"
@@ -209,7 +228,7 @@ try {
 
 ### Linux 自定义后台与 WSL2 转发程序
 
-在已启用沙盒的 Linux x64 系统上以普通用户运行。示例使用管理器默认安装路径，可改为官方 0.1.76 程序的绝对路径。
+GitHub Actions 仅在定时任务中运行以下两项原包测试。本机复测请在已启用沙盒的 Linux x64 系统上以普通用户运行。示例使用管理器默认安装路径，可改为官方 0.1.76 程序的绝对路径。
 
 ```sh
 make wsl-relay

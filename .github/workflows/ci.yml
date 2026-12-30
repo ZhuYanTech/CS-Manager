@@ -9,6 +9,9 @@ on:
     - cron: '17 3 * * 2,5'
   workflow_call:
     inputs:
+      tag:
+        type: string
+        default: ""
       package:
         type: boolean
         default: false
@@ -61,8 +64,10 @@ jobs:
           (cd npm && npm pack --pack-destination "$RUNNER_TEMP/release")
       - name: Test the actual release archive
         if: inputs.package
+        env:
+          PACKAGE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          export CS_MANAGER_TARBALL="$RUNNER_TEMP/release/zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz"
+          export CS_MANAGER_TARBALL="$RUNNER_TEMP/release/zhuyan-tech-cs-manager-${PACKAGE_TAG#v}.tgz"
           node --test npm/test/*.test.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.package && steps.restore.outputs.reused != 'true'
@@ -99,7 +104,7 @@ jobs:
           go build -o cs-manager-smoke.exe .
           test "$(./cs-manager-smoke.exe --version | tr -d '\r')" = "$(tr -d '\r\n' < VERSION)"
       - name: Verify pinned Linux and WSL model catalogs
-        if: runner.os == 'Linux'
+        if: github.event_name == 'schedule'
         run: bash .github/scripts/test-linux.sh pinned
       - name: Check live upstream installation and lifecycle
         if: github.event_name == 'schedule'
@@ -132,6 +137,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
       - shell: bash
+        env:
+          PACKAGE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           npm install --global --ignore-scripts --offline --no-audit --no-fund ./zhuyan-tech-cs-manager-*.tgz
-          test "$(cs-manager --version | tr -d '\r')" = "${GITHUB_REF_NAME#v}"
+          test "$(cs-manager --version | tr -d '\r')" = "${PACKAGE_TAG#v}"

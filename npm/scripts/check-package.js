@@ -3,7 +3,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { version } = require('../package.json');
-const { verifyRuntime } = require('./runtime');
 
 const root = path.resolve(__dirname, '../..');
 assert.equal(fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim(), version);
@@ -11,7 +10,6 @@ if (process.env.GITHUB_REF_TYPE === 'tag') {
   assert.equal(process.env.GITHUB_REF_NAME, `v${version}`);
 }
 const archive = path.join(root, 'npm/assets/CS-Manager-darwin-arm64.zip');
-verifyRuntime(path.join(root, 'npm/assets/runtime'));
 const entries = execFileSync('/usr/bin/unzip', ['-Z1', archive], { encoding: 'utf8' });
 assert(entries.split('\n').includes('CS Manager.app/Contents/Info.plist'));
 for (const [file, format] of [['cs-manager-linux-x64', 'ELF 64-bit LSB'], ['cs-manager-win32-x64.exe', 'PE32+']]) {

@@ -268,6 +268,7 @@ func downloadApp(ctx context.Context, r officialRelease, dir string, report inst
 	if !trustedAsset(r.URL) {
 		return "", errors.New("更新地址无效")
 	}
+	report = report.advancing()
 	archive := filepath.Join(dir, "release.zip")
 	f, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

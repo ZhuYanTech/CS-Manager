@@ -12,9 +12,11 @@ cs-manager --version
 cs-manager
 ```
 
-The npm package (about 350 MB) includes all three manager builds and the original Claude Science **0.1.76** installers from Anthropic's build `806773b6`, split into parts. Windows and Linux use the same Linux x64 executable. See the [original files and checksums](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#原包校验与离线安装).
+The manager package (about 42 MB) includes the launcher and all three manager builds. Installing or updating it does not download Claude Science. No npm sign-in is required.
 
-At first launch, CS Manager checks the local installation. Click **一键安装** to install Science or **一键更新** to upgrade an older release. Save your work, stop any running Science service and confirm. The manager assembles and verifies the files for your platform, shows progress and returns home after installation. This works offline if system dependencies are in place. WSL2, Ubuntu, Linux packages and online services may still need a network connection.
+At first launch, CS Manager checks your local installation. Click **一键安装** to install Science or **一键更新** to upgrade an older release. Save your work, stop any running Science service and confirm. The manager shows progress and returns home when finished.
+
+Only after confirmation does the manager look for a local installer. If needed, it fetches the pinned `@zhuyan-tech/cs-runtime` files for your platform, falling back to Anthropic's fixed download URL if npm is unreachable. Windows and Linux share the Linux x64 executable. Installation stops if the file size or SHA-256 fails verification. See the [original files and checksums](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#原包校验与离线安装).
 
 ### Update CS Manager
 
@@ -65,7 +67,7 @@ The Windows helper carries requests over private process pipes. Codex and its cr
 - **Claude asks you to sign in** — Select **自定义模式** at the top of the home page and choose a ChatGPT model. **原生模式** uses the official sign-in.
 - **Image or PDF rejected** — Choose an image-capable model. The ChatGPT and OpenAI adapters allow up to 5 MiB per image and 32 MiB per request, including encoded attachments and history. For ChatGPT, send page images or extracted text from PDFs.
 - **Custom API on macOS** — Choose Anthropic Messages, OpenAI Chat Completions or OpenAI Responses. Use HTTPS for remote endpoints. Loopback endpoints can use HTTP. API and gateway keys stay in memory, so reenter them after quitting.
-- **Offline install** — Download the `.tgz` from [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) and verify it against `SHA256SUMS`. Run `npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.6.0.tgz` with the downloaded filename. Only the npm archive contains both sets of installer parts.
+- **Offline install** — [GitHub v1.6.0](https://github.com/ZhuYanTech/CS-Manager/releases/tag/v1.6.0) retains a complete `.tgz` (about 350 MB) with both Science installers. Verify it against that release's `SHA256SUMS`, then run `npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.6.0.tgz`. The smaller npm archive has the same filename but a different checksum. For a lightweight manager package, [stage the original installer locally](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#原包校验与离线安装). Prepare system dependencies such as WSL2 and Ubuntu before going offline.
 - **Migrating from `@cretu/cs-manager`** — Obtain the new archive first and keep the old one for rollback. Both packages provide the same command. Quit the manager, run `npm uninstall --global --ignore-scripts @cretu/cs-manager`, then install the new archive as above.
 - **macOS cache signature error** — Quit CS Manager and remove only the affected version directory under `~/Library/Caches/com.cretu.cs-manager.npm/`. The launcher extracts and verifies the signed app again on the next start.
 

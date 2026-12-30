@@ -3,7 +3,6 @@ __pycache__/
 *.py[cod]
 /.toolchain/
 /npm/assets/*
-!/npm/assets/runtime/
 /resources/wsl/manager-relay-linux-amd64
 *.tgz
 .DS_Store

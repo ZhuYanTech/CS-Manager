@@ -15,9 +15,7 @@ import (
 	"github.com/ZhuYanTech/CS-Manager/internal/workspaceassets"
 )
 
-const linuxArchiveSize = 170195120
-
-func openLinuxArchive(ctx context.Context, bundled string) (io.ReadCloser, error) {
+func openLinuxArchive(ctx context.Context, bundled string, report installReport) (io.ReadCloser, error) {
 	if bundled != "" {
 		return os.Open(bundled)
 	}
@@ -33,17 +31,21 @@ func openLinuxArchive(ctx context.Context, bundled string) (io.ReadCloser, error
 	if file != "" {
 		return os.Open(file)
 	}
+	if src, err := npmArchive(ctx, name, report); src != nil || err != nil {
+		return src, err
+	}
 	return linuxrelease.OpenArchive(ctx, scienceBuild)
 }
 
 func stageLinux(ctx context.Context, f *os.File, report installReport) error {
+	report = report.advancing()
 	file, cleanup, err := bundledArchive(ctx, "operon-linux-x64", report.send)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 	report.send(20, "正在准备官方安装包")
-	in, err := openLinuxArchive(ctx, file)
+	in, err := openLinuxArchive(ctx, file, report)
 	if err != nil {
 		return err
 	}

@@ -8,8 +8,12 @@ on:
         description: Existing GitHub Release tag (vX.Y.Z)
         required: true
         type: string
+      npm_only:
+        description: Build a standalone npm distribution from main for this existing release
+        type: boolean
+        default: false
       sha256:
-        description: Independently verified SHA-256 of the npm tarball
+        description: SHA-256 of the existing GitHub release tarball
         required: true
         type: string
 permissions:
@@ -32,10 +36,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Require a versioned commit from main
         env:
           SHA256: ${{ inputs.sha256 }}
+          NPM_ONLY: ${{ inputs.npm_only }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected vX.Y.Z'; exit 1; }
@@ -49,17 +56,25 @@ jobs:
           test "v$(git show "$commit:VERSION")" = "$TAG"
           git show "$commit:npm/package.json" |
             jq -e --arg version "${TAG#v}" '.name == "@zhuyan-tech/cs-manager" and .version == $version'
+          if [[ "$NPM_ONLY" == true ]]; then
+            test "v$(cat VERSION)" = "$TAG"
+            git merge-base --is-ancestor "$commit" HEAD
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+              jq -e --arg name "zhuyan-tech-cs-manager-${TAG#v}.tgz" --arg digest "sha256:$SHA256" \
+              '.draft == false and any(.assets[]; .name == $name and .digest == $digest)'
+          fi
           node .github/scripts/npm-release.mjs check
 
   build:
     needs: preflight
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.npm_only
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/ci.yml
     with:
       package: true
+      tag: ${{ inputs.tag || github.ref_name }}
 
   release:
     needs: build
@@ -68,7 +83,7 @@ jobs:
     permissions:
       contents: write
     outputs:
-      sha256: ${{ steps.assets.outputs.sha256 }}
+      sha256: ${{ steps.assets.outputs.sha256 || steps.npm_asset.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +94,14 @@ jobs:
           path: ${{ runner.temp }}
       - name: Reject conflicts with any previously published npm archive
         run: node .github/scripts/npm-release.mjs check-archive
+      - name: Record the tested npm-only archive without replacing GitHub assets
+        if: inputs.npm_only
+        id: npm_asset
+        run: |
+          archive="$RUNNER_TEMP/zhuyan-tech-cs-manager-${TAG#v}.tgz"
+          sha256sum "$archive" | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
       - name: Publish verified platform downloads and checksums
+        if: ${{ !inputs.npm_only }}
         id: assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,7 +111,7 @@ jobs:
     needs: [preflight, release]
     if: >-
       !cancelled() && needs.preflight.result == 'success' &&
-      (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
+      (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && !inputs.npm_only))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -106,7 +128,13 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.npm_only
+        with:
+          name: cs-manager-package
+          path: ${{ runner.temp }}
       - name: Fetch the exact GitHub release archive
+        if: ${{ !inputs.npm_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "zhuyan-tech-cs-manager-${TAG#v}.tgz" --dir "$RUNNER_TEMP"
@@ -116,7 +144,7 @@ jobs:
           # A manual recovery must not claim that this run built the original archive.
           NPM_CONFIG_FETCH_TIMEOUT: 600000
           NPM_CONFIG_FETCH_RETRIES: 0
-          NPM_CONFIG_PROVENANCE: ${{ github.event_name == 'push' }}
+          NPM_CONFIG_PROVENANCE: ${{ github.event_name == 'push' || inputs.npm_only }}
         run: node .github/scripts/npm-release.mjs publish
 
   verify:

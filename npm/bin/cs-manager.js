@@ -171,7 +171,9 @@ function main() {
   const args = process.argv.slice(2);
   const npm = npmCommand();
   const global = isNpmGlobal(npm);
-  const env = { ...process.env, CS_MANAGER_ASSETS: path.join(root, 'assets') };
+  const env = { ...process.env };
+  // The native installer also accepts a separately provisioned offline archive.
+  if (!path.isAbsolute(env.CS_MANAGER_ASSETS || '')) env.CS_MANAGER_ASSETS = path.join(root, 'assets');
   delete env.CS_MANAGER_NPM_MANAGED;
   if (global) env.CS_MANAGER_NPM_MANAGED = '1';
   if (args.length === 1 && ['update', 'self-update'].includes(args[0])) {

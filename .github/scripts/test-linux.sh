@@ -25,7 +25,10 @@ test_pinned() {
   local report="$RUNNER_TEMP/pinned-tests.jsonl"
   if [[ ! -e "$file" ]]; then
     mkdir -p "$(dirname "$file")"
-    cat npm/assets/runtime/linux-x64/*.part > "$file"
+    local volume="$RUNNER_TEMP/linux-x64.tgz"
+    curl --fail --silent --show-error --retry 3 --max-time 300 \
+      'https://registry.npmjs.org/@zhuyan-tech/cs-runtime/-/cs-runtime-0.1.76-linux-x64.1.tgz' -o "$volume"
+    tar -xOzf "$volume" package/{00,01,02,03}.part > "$file"
   fi
   printf '%s  %s\n' "$sha" "$file" | sha256sum --check -
   # The relay discovers an executable. Keep the archived input read-only.

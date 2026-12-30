@@ -6,13 +6,13 @@ const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const execute = require('node:util').promisify(execFile);
 const { version } = require('../package.json');
-const { verifyRuntime, runtimePaths } = require('../scripts/runtime');
 const pkg = path.resolve(__dirname, '..');
 
 test('packed global launcher extracts atomically, verifies reuse and routes updates', async (t) => {
   const work = fs.mkdtempSync(path.join(pkg, '.test-'));
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   const env = { ...process.env, HOME: work, npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_prefix: path.join(work, 'prefix'), npm_config_cache: path.join(work, 'npm-cache') };
+  delete env.CS_MANAGER_ASSETS;
   const options = { cwd: pkg, env, encoding: 'utf8' };
   let tarball = process.env.CS_MANAGER_TARBALL;
   if (tarball === undefined) {
@@ -24,8 +24,7 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
   const entries = execFileSync('tar', ['-tzf', tarball], options).trimEnd().split('\n');
   assert.deepEqual(entries.sort(), [
     'README.md', 'bin/cs-manager.js', 'package.json',
-    'assets/CS-Manager-darwin-arm64.zip', 'assets/cs-manager-linux-x64', 'assets/cs-manager-win32-x64.exe',
-    ...runtimePaths
+    'assets/CS-Manager-darwin-arm64.zip', 'assets/cs-manager-linux-x64', 'assets/cs-manager-win32-x64.exe'
   ].map(file => 'package/' + file).sort());
   execFileSync('npm', ['install', '-g', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', tarball], options);
   const bin = path.join(env.npm_config_prefix, 'bin/cs-manager');
@@ -34,7 +33,7 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
   const cache = path.join(work, 'Library/Caches/com.cretu.cs-manager.npm');
   const modules = execFileSync('npm', ['root', '--global'], options).trim();
   const installed = path.join(modules, '@zhuyan-tech/cs-manager');
-  verifyRuntime(path.join(installed, 'assets/runtime'));
+  assert.equal(fs.existsSync(path.join(installed, 'assets/runtime')), false);
   const zip = path.join(installed, 'assets/CS-Manager-darwin-arm64.zip');
   const archive = fs.readFileSync(zip);
   const cacheKey = data => version + '-' + createHash('sha256').update(data).digest('hex');
@@ -61,6 +60,7 @@ case "$1" in
   root) printf '%s\n' "$GLOBAL_MODULES";;
   view)
     [ "$2" = "@zhuyan-tech/cs-manager@latest" ] || exit 1
+    printf '%s' "$CS_MANAGER_ASSETS" > "$LOG.assets"
     if [ "$RELEASE" = E404 ]; then echo 'npm error code E404' >&2; exit 1; fi
     printf '"%s"\n' "$RELEASE";;
   install)
@@ -77,8 +77,13 @@ esac
   await assert.rejects(execute(bin, ['self-update'], isolated('E404')), /npm 尚未提供此包/);
   await assert.rejects(execute(bin, ['self-update'], isolated('0.0.0-stage')), /npm 尚未提供此包/);
   await assert.rejects(execute(bin, ['update'], isolated('x.y.z')), /无法确认/);
-  for (const release of ['0.0.1', version]) {
-    assert.match(execFileSync(bin, ['update'], isolated(release)), /同版本或更高版本/);
+  const assets = path.join(installed, 'assets');
+  const external = path.join(work, 'offline assets');
+  for (const [release, override, expected] of [['0.0.1', '', assets], [version, 'relative', assets], [version, external, external]]) {
+    const launch = isolated(release);
+    if (override) launch.env.CS_MANAGER_ASSETS = override;
+    assert.match(execFileSync(bin, ['update'], launch), /同版本或更高版本/);
+    assert.equal(fs.readFileSync(log + '.assets', 'utf8'), expected);
   }
   assert.equal(fs.existsSync(log), false);
   // A changed package.json alone must not be mistaken for a successful update.
