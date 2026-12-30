@@ -54,7 +54,7 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           notes=(--generate-notes)
           if [[ -s notes.md ]]; then notes=(--notes-file notes.md); fi
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "${notes[@]}"
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" "${notes[@]}"
   publish-existing:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
