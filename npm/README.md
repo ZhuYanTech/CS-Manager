@@ -20,7 +20,7 @@ Only after confirmation does the manager look for a local installer. If needed, 
 
 ### Update CS Manager
 
-The window title shows the running version. By default the manager checks npm's `latest` tag at startup and briefly shows the result on the home page. Open the gear → **系统配置** and scroll to **系统更新** to disable **自动检查更新** or run **检查更新** manually.
+The window title shows the running version. By default the manager checks npm's `latest` tag at startup and briefly shows the result on the home page. Select **系统配置** in the top bar. Under **系统更新**, use **更新日志** to read release notes, disable **自动检查更新** or run **检查更新** manually.
 
 When an update is available, save your work, let tasks finish and stop the custom service. Choose **更新并重启** to update the global npm package. The manager verifies the installed package and the version reported by its launcher before restarting. If the update is already installed, choose **立即重启**.
 
@@ -38,6 +38,8 @@ The `self-update` command updates the global npm installation with lifecycle scr
 
 ## Choose a mode
 
+The top bar switches between **原生模式**, **自定义模式** and **系统配置**. In either launch mode, use the icons on the right to follow the system appearance or choose light or dark mode. CS Manager remembers the selection.
+
 **Native mode** (原生模式) opens the official Claude Science app or browser interface and requires the usual Claude sign-in and access.
 
 **Custom mode** (自定义模式) requires a verified installation of Claude Science 0.1.76. Projects uses your selected model provider without requiring a Claude sign-in or using Claude cloud entitlements. The provider's access requirements and usage limits still apply.
@@ -53,8 +55,8 @@ Windows and Linux also support catalog checks for custom APIs and Magpie. Linux 
 ## Use an existing ChatGPT subscription
 
 1. Make sure the official Codex client can use your ChatGPT sign-in on the **desktop host**. On macOS the manager checks the signed Codex executable bundled with ChatGPT or Codex. Windows uses the host sign-in, so WSL2 needs no Codex installation or login. On Linux use the same Linux account that runs CS Manager.
-2. Select **自定义模式** on the home page. If no models are available, click **前往设置** or the gear. Under **模型配置 → ChatGPT**, click **测试连接** to refresh the catalog. Choose a model and reasoning effort, then click **设为首选**.
-3. Return home and select a model from the drop-down grouped by provider. On macOS launch the app or browser. On Windows and Linux click **启动自定义模式**. Windows users should first select the WSL2 distribution containing Science.
+2. Select **自定义模式** on the home page. If no models are available, click **前往设置** or select **系统配置** in the top bar. Under **模型配置 → ChatGPT**, click **测试连接** to refresh the catalog. Choose a model and reasoning effort, then click **设为首选**.
+3. Switch back to **自定义模式** and select a model from the drop-down grouped by provider. On macOS launch the app or browser. On Windows and Linux click **启动自定义模式**. Windows users should first select the WSL2 distribution containing Science.
 4. Keep CS Manager running. To change the preferred model or distribution, let tasks finish, stop the custom service and reopen it with the new settings.
 
 A **green dot** means the last model catalog request succeeded. The elapsed time includes fetching the catalog. Checks send no chat messages and cannot verify generation speed, model permissions or image support. Plan and quota details appear when available.

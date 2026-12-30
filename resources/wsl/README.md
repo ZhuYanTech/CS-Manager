@@ -44,7 +44,8 @@ Windows verifies the file and streams it into WSL2 over standard input. The
 Linux installer checks its SHA-256 again before installing it at
 `~/.local/share/cs-manager/bin/claude-science`. A checksum failure stops installation.
 
-After installation, select **自定义模式** on the home page. Open the gear →
-**模型配置 → ChatGPT** and click **测试连接** to fetch the model catalog.
-Choose the preferred model, return home and click **启动自定义模式**.
+After installation, select **系统配置** in the top bar. Under
+**模型配置 → ChatGPT**, click **测试连接** to fetch the model catalog.
+Choose a model and click **设为首选**. Switch to **自定义模式**, select the
+WSL2 distribution containing Claude Science and click **启动自定义模式**.
 **原生模式** uses Claude Science's own sign-in.
