@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package main
 
 import (
@@ -24,23 +26,36 @@ import (
 // a synthetic tool call and the isolated working directory.
 func TestSubscriptionImageHandoff(t *testing.T) {
 	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "cli")
+	t.Setenv("HOME", tmp)
+	bin := filepath.Join(tmp, "fake codex")
 	const script = `#!/bin/sh
 set -eu
 root=$(dirname "$0")
+permissions() {
+  case "$(uname -s)" in
+    Darwin) stat -f '%Lp' "$1" ;;
+    Linux) stat -c '%a' "$1" ;;
+  esac
+}
 test "$PWD" -ef "$TMPDIR"
-test "$(stat -f '%Lp' .)" = 700
-printf '%s\n' "$PWD" > "$root/workdir"
+test "$(permissions .)" = 700
+printf '%s' "$PWD" > "$root/workdir"
 test "$1" = exec
-test -z "${OPENAI_API_KEY-}${CODEX_HOME-}"
+test -z "${OPENAI_API_KEY-}${CODEX_HOME-}${OPENAI_BASE_URL-}"
+for required in '--model selected' '--effort medium' '--sandbox read-only' '-c model_provider="openai"' '-c forced_login_method="chatgpt"'; do
+  case " $* " in
+    *" $required "*) ;;
+    *) exit 2 ;;
+  esac
+done
 count=0
 while test "$#" -gt 1; do
   case "$1" in
     --output-last-message) out="$2";;
-    --output-schema) test -s "$2"; schema=1;;
+    --output-schema) test -s "$2"; test "$(permissions "$2")" = 600; schema=1;;
     --image)
       count=$((count+1))
-      test "$(stat -f '%Lp' "$2")" = 600
+      test "$(permissions "$2")" = 600
       cmp "$root/$count" "$2"
       ;;
   esac
@@ -61,6 +76,7 @@ printf '%s' '{"text":"fixture","calls":[]}' > "$out"
 	}
 	t.Setenv("OPENAI_API_KEY", "never-forward")
 	t.Setenv("CODEX_HOME", "never-forward")
+	t.Setenv("OPENAI_BASE_URL", "https://example.invalid")
 	var images []string
 	for i := 1; i <= 4; i++ {
 		im := image.NewRGBA(image.Rect(0, 0, 3, 3))
@@ -129,7 +145,7 @@ printf '%s' '{"text":"fixture","calls":[]}' > "$out"
 				t.Fatalf("unexpected status %d", w.Code)
 			}
 			work, err := os.ReadFile(filepath.Join(tmp, "workdir"))
-			if err != nil || len(work) == 0 {
+			if err != nil || !filepath.IsAbs(string(work)) {
 				t.Fatal("no workdir", err)
 			}
 			if _, err := os.Stat(string(work)); !os.IsNotExist(err) {
@@ -140,6 +156,9 @@ printf '%s' '{"text":"fixture","calls":[]}' > "$out"
 			}
 			b, err := os.ReadFile(filepath.Join(tmp, "stdin"))
 			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(tmp, "stdin")); err != nil {
 				t.Fatal(err)
 			}
 			_, raw, ok := strings.Cut(string(b), "Conversation follows.\n")

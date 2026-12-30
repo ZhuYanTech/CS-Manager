@@ -39,7 +39,7 @@ func readPlan(c rpcClient) (string, error) {
 		return "", errors.New("无法读取 ChatGPT 登录状态，请更新应用后重试。")
 	}
 	if response.Account == nil {
-		return "", errors.New("请在本机 ChatGPT 中登录后刷新。")
+		return "", errors.New("请在本机 Codex 中使用 ChatGPT 账号登录后刷新。")
 	}
 	if response.Account.Type != "chatgpt" {
 		return "", errors.New("当前登录方式不支持订阅，请使用 ChatGPT 账号登录后刷新。")

@@ -32,7 +32,8 @@ function configure() {
       config.baseURL !== url.origin) throw Error('Expected a canonical loopback endpoint');
   const env = process.env;
   const home = managerHome(config, env);
-  holdStartupLease(home);
+  // Linux and WSL use the exclusive lock held by the session supervisor.
+  if (process.platform !== 'linux') holdStartupLease(home);
   delete env.CS_MANAGER_PROVIDER;
   if (config.provider !== undefined) {
     if (url.origin !== 'http://127.0.0.1:1' || !/^[a-f0-9]{64}$/.test(config.provider)) throw Error('Invalid Manager model source');

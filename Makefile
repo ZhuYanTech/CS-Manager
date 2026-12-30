@@ -1,4 +1,4 @@
-.PHONY: build package test
+.PHONY: build package test windows wsl-relay
 APP := dist/CS Manager.app
 build:
 	@set -eu; \
@@ -15,10 +15,13 @@ build:
 	/usr/bin/codesign --force --sign - "$$app"; \
 	/usr/bin/codesign --verify --deep --strict "$$app"; \
 	go run ./internal/macpublish "$$app" "$$dest"
-package: build
+wsl-relay:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o resources/wsl/manager-relay-linux-amd64 ./cmd/manager-relay
+windows: wsl-relay
 	mkdir -p npm/assets
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o npm/assets/cs-manager-linux-x64 .
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o npm/assets/cs-manager-win32-x64.exe .
+package: build windows
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o npm/assets/cs-manager-linux-x64 .
 	/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$(APP)" npm/assets/CS-Manager-darwin-arm64.zip
 test:
 	node --test tests/*.test.cjs

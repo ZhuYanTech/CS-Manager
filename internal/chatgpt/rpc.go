@@ -1,4 +1,4 @@
-// Package chatgpt talks to the local, signed Codex app server over private
+// Package chatgpt talks to the local Codex app server over private
 // pipes. Account management and all credentials stay with the official client.
 package chatgpt
 
@@ -14,7 +14,7 @@ type rpcClient interface {
 }
 
 var (
-	errProtocol = errors.New("ChatGPT 内置服务未正常响应，请更新应用后重试。")
+	errProtocol = errors.New("本机 Codex 服务未正常响应，请更新 Codex 后重试。")
 	errRequest  = errors.New("ChatGPT 未接受此请求，请检查登录状态和模型权限。")
 )
 

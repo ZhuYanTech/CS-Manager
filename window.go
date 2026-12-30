@@ -41,6 +41,7 @@ type window struct {
 	checked      map[modelPrefs]time.Duration
 	sessionKeys  map[modelPrefs]localmodel.APIKey
 	subscription *subscriptionSource
+	portable     *portableLauncher
 	library      modelLibrary
 	modelList    ui.ListState
 }

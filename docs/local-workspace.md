@@ -2,24 +2,34 @@
 
 ## 选择入口
 
-Mac 首页顶栏只保留「原生模式」「自定义模式」和右上角的设置齿轮。点击齿轮后默认打开「模型配置」。配置模型无需先安装 Claude Science。
+「工作区」指 Claude Science 的 Projects 界面及其本机项目数据。配置模型前无需创建工作区，也可以先测速，稍后再安装 Claude Science。
 
-| 目的 | 操作 |
-| --- | --- |
-| 打开官方独立版 | 首页选择「原生模式」，再启动 APP 或网页端 |
-| 使用自定义模型打开原版项目 | 齿轮 →「模型配置」→ 选择首选模型，回到首页选择「自定义模式」，再启动 APP 或网页端 |
-| 连接测速并查看模型 | 齿轮 →「模型配置」中选择自定义 API、Magpie 或 ChatGPT |
-| 在 Claude 中使用 Science | 齿轮 →「安装管理」→「打开 Claude」 |
-| 选择、安装、更新或恢复独立版 | 齿轮 →「安装管理」 |
-| 检查 CS Manager 的版本 | 齿轮 →「管理器更新」 |
+| 平台（CS Manager 1.5.6） | 进入模型配置 | 自定义模式可用来源 | 打开项目 |
+| --- | --- | --- | --- |
+| macOS · Apple Silicon | 右上角齿轮 →「模型配置」 | ChatGPT、自定义 API、Magpie | APP 或浏览器 |
+| Windows x64 | 侧栏 →「模型配置」 | Windows 主机的 ChatGPT | 默认浏览器，后台在所选 WSL2 发行版运行 |
+| Linux x64 | 侧栏 →「模型配置」 | 当前 Linux 用户的 ChatGPT | 默认浏览器，需要桌面会话 |
+
+三端都能配置和检测自定义 API、Magpie 与 ChatGPT。Windows 和 Linux 当前仅支持将 ChatGPT 接入自定义项目。
 
 [Anthropic 的迁移说明](https://claude.com/docs/claude-science/overview)和[已保存工作转移入口](https://claude.ai/move-claude-science)由官方维护。CS Manager 不会自动搬迁项目或更改 Claude 的模型与账号。原生模式保留官方登录和访问权限检查。
 
 ## 自定义模式
 
-1.5.3 恢复了 1.4.4 的 Claude Science Projects 界面、项目历史和模型选择。这里的「工作区」指原版 Projects 及其本机数据。使用自定义模型时，直接在原项目里操作即可。自定义模式无需登录 Claude，也不使用 Claude 账号的云端权益。所选模型服务可能要求自己的 API Key 或已有登录。
+自定义模式需要校验通过的官方 Claude Science 0.1.76。无需登录 Claude，不使用 Claude 账号的云端权益。所选模型服务可能要求自己的 API Key 或已有登录。
 
-### 启动与切换
+### Windows 与 Linux
+
+1. 按[安装和使用步骤](../README.md#linux-与-windows)安装官方 Linux x64 程序。Windows 用户先选择已安装 Science 的 WSL2 发行版。
+2. 在**运行管理器的主机**上，确认官方 Codex 可以使用已有的 ChatGPT 登录。Windows 用户无需在 WSL2 安装或登录 Codex。仅登录网页版 ChatGPT 或设置 API Key 无法提供订阅登录。
+3. 进入「模型配置」→「ChatGPT」。点「测试连接」刷新账号和目录，选模型及可用的推理强度，点「设为首选」。返回首页，点「启动自定义模式」。
+4. 使用期间保持管理器运行。关闭浏览器后，点「重新打开」可继续使用当前后台。要更换首选模型或发行版，请等任务完成后点「停止自定义后台」，再重新启动。
+
+「在浏览器中打开 CS」（Windows）和「打开浏览器工作区」（Linux）保留官方登录。使用订阅模型时请选择「启动自定义模式」。
+
+### macOS
+
+首页「原生模式」打开官方应用或网页端。要使用已迁入 Claude 的 Science，点齿轮 →「安装管理」→「打开 Claude」。使用自定义模型请按下面的步骤操作。
 
 1. 确认「安装管理」中选中了官方签名的 Claude Science 0.1.76。未安装时在首页点「一键安装」。已安装其他版本时，可点「选择应用…」指定保留的 0.1.76。
 2. 点齿轮 →「模型配置」。自定义 API 在「模型库」里添加并保存，多个模型可用星标「设为首选」。Magpie 和 ChatGPT 各有单独的选项卡，选定模型后点「设为首选」。使用原有本机 Anthropic Messages 服务也可从齿轮 →「本机服务」获取目录并选择模型。
@@ -28,14 +38,9 @@ Mac 首页顶栏只保留「原生模式」「自定义模式」和右上角的�
 
 ### 模型来源与工具
 
-| 来源 | 如何接入原项目 |
-| --- | --- |
-| 无需密钥、兼容 Anthropic Messages 的本机服务，包括满足条件的 Magpie 网关 | 沿用 1.4.4 的本机直连方式 |
-| 其他受支持的 API、需要密钥的网关和 ChatGPT | CS Manager 在内存中适配所选模型，通过本机私有套接字与原项目通信 |
+ChatGPT 通过主机上的 Codex 接收文字、图片和结构化工具请求。Claude Science 负责工具授权和执行，可用工具取决于所选模型与协议。
 
-使用适配器时请保持 CS Manager 运行。关闭窗口后管理器通常仍在菜单栏运行。完全退出后，重新打开管理器，按需补填 API Key 或网关密钥，并重启自定义后台。
-
-ChatGPT 经本机 Codex 接入，支持文本、图片和结构化工具请求。工具调用取决于所选模型与协议，使用工具时仍需遵循原项目的权限与审批设置。
+在 Mac 上，无需密钥的本机 Anthropic Messages 服务（含兼容的 Magpie 网关）可直连。其他来源通过 CS Manager 的内存适配器和私有套接字接入项目。使用适配器时请保持管理器运行。完全退出后，重新打开管理器，按需补填 API Key 或网关密钥，并重启自定义后台。
 
 ### 图片与文档
 
@@ -49,29 +54,30 @@ ChatGPT 经本机 Codex 接入，支持文本、图片和结构化工具请求�
 
 ### 文件夹授权和下载
 
-在项目输入区点「+」→「Your files」→「Grant folder…」。点「Choose folder…」选择文件夹，或粘贴以 `/` 开头的完整路径。检查目录后，保留默认的「Read-only」或按需选择「Read & write」，再点「Grant this folder」。之后可在「Your files」查看、调整或撤销授权。授权仅覆盖所选目录及其内容，macOS 隐私权限仍然生效。
+在 Mac 的项目输入区点「+」→「Your files」→「Grant folder…」。点「Choose folder…」选择文件夹，或粘贴以 `/` 开头的完整路径。检查目录后，保留默认的「Read-only」或按需选择「Read & write」，再点「Grant this folder」。之后可在「Your files」查看、调整或撤销授权。授权仅覆盖所选目录及其内容，macOS 隐私权限仍然生效。
 
-自定义 APP 可保存项目文件、压缩包和图片预览中的本地文件。下载请求只发往当前工作区，不跟随重定向。同名文件会自动编号，已有文件不会被覆盖。
+Windows 和 Linux 在浏览器中下载文件。Mac 自定义 APP 可保存项目文件、压缩包和图片预览中的本地文件。下载请求只发往当前工作区，不跟随重定向。同名文件会自动编号，已有文件不会被覆盖。
 
 PDB 结构预览和多序列比对预览使用原版查看器及其完整性校验。升级后请在任务结束时重启自定义后台，重新打开项目以加载新版资源。预览文件本身不调用模型。
 
-文件传输完成后，关闭项目窗口不会中断最后的保存步骤。此时若要完全退出管理器，请等保存完成后再退出。关闭窗口会取消仍在传输的下载。
+Mac 自定义 APP 的文件传输完成后，关闭项目窗口不会中断最后的保存步骤。此时若要完全退出管理器，请等保存完成后再退出。关闭窗口会取消仍在传输的下载。
 
 ### 数据与备份
 
-自定义模式沿用 1.4.4 的数据目录，与原生模式分开保存。切换模型无需另建项目。升级前请先停止空闲后台，保留整个目录。
+自定义模式与原生模式分开保存项目。切换模型无需另建项目。Windows 每个 WSL2 发行版有自己的数据，请在原发行版下查找既有项目。
 
-```text
-~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/
-```
+| 平台 | 自定义项目目录 |
+| --- | --- |
+| macOS | `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/`，沿用 1.4.4 的目录 |
+| Linux 或 Windows 所选 WSL2 发行版 | `~/.cs-manager/science/home/.claude-science/`，其中 `~` 指运行 Science 的 Linux 用户主目录 |
 
-请将 `operon-cli.db`、`encryption.key` 和其他关联文件一起备份。恢复时从同一份备份还原完整目录，避免混用不同版本的密钥和数据库。安装管理中的「恢复上次安装」只恢复应用包，项目数据仍使用当前内容。
+升级、备份或恢复前，请先等待任务完成并停止自定义后台。将 `operon-cli.db`、`encryption.key` 和其他关联文件一起备份。恢复时从同一份备份还原完整目录，避免混用不同版本的密钥和数据库。Mac「安装管理」中的「恢复上次安装」只恢复应用包。
 
 ## 连接测速
 
 **绿点表示最近一次成功连接并读到了模型列表。** 毫秒数包含获取目录的时间。检测只读，不向任何模型发送消息。即使绿点亮起，也不能据此判断某个模型的推理权限、响应速度或剩余额度。仅手动填写模型 ID 不会验证该模型是否可用。
 
-点击右上角齿轮进入「模型配置」后，按下方步骤选择来源。API Key 和网关密钥只在内存中保留，不随模型偏好保存。关闭窗口后管理器可能仍在托盘运行。完全退出后需要重新填写密钥。
+API Key 和网关密钥只在内存中保留，不随模型偏好保存。关闭窗口后管理器可能仍在托盘运行。完全退出后需要重新填写密钥。
 
 ### 自定义 API
 
@@ -95,9 +101,27 @@ PDB 结构预览和多序列比对预览使用原版查看器及其完整性校�
 
 ### ChatGPT
 
-Mac 上选择「ChatGPT」，点「测试连接」即可重新测速并刷新模型目录。管理器校验本机 ChatGPT 或 Codex 应用及其内置程序的签名，通过官方 Codex 读取已有的 ChatGPT 登录状态和模型目录。来源名称为 ChatGPT，套餐按当前账号返回的信息显示。官方提供额度信息时可查看剩余比例，重置时间按本机时区显示。没有额度信息也可能成功读取模型目录。测速和获取目录不会请求模型生成内容。
+选择「ChatGPT」，点「测试连接」即可重新测速并刷新模型目录。三端都由官方 Codex 使用当前用户的默认 ChatGPT 登录。管理器不会读取浏览器 Cookie、导入登录文件、启动新的登录流程或回退到环境变量里的 API Key。
 
-检测可能联网，管理器不会把登录令牌、账号或额度写入模型配置。仅在网页中登录或使用 API Key 时，可能无法检测到可用的订阅。请在支持的官方应用中使用 ChatGPT 账号登录或切换账号，再重新检测。
+| 主机 | 检测位置和检查方式 |
+| --- | --- |
+| macOS | 检查 ChatGPT 或 Codex 应用及内置 Codex 的签名 |
+| Windows x64 | 检查主机上的官方独立安装、默认全局 npm 安装或包含 Codex 的 Microsoft Store 应用，验证可执行文件的 OpenAI 签名 |
+| Linux x64 | 检查独立安装、`~/.local/bin`、系统目录、常见的全局 npm 和 nvm 安装，以及 `/opt` 或 `~/.local/share` 中带原生 Codex 的 ChatGPT 或 Codex 应用。核对原生程序架构、所有者和路径权限，跳过任意 PATH 包装脚本 |
+
+Windows 主机负责订阅请求，模型目录、消息、附图和工具结果通过进程管道在主机和 WSL2 之间传递。管理器不会向 WSL2 复制 ChatGPT 凭据，也不需要额外开放模型服务端口。Linux 版通过当前用户的私有套接字连接 Science。
+
+检测可能联网。套餐、可用模型和剩余额度以账号返回的信息为准。额度缺失时仍可读取目录，重置时间按本机时区显示。管理器不把登录令牌、账号或额度写入模型配置。
+
+### 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 已登录但没有模型 | 确认主机当前用户的官方 Codex 能看到 ChatGPT 登录。管理器使用默认用户目录，不继承自定义 `CODEX_HOME`。切换账号后重新点「测试连接」。 |
+| 有绿点，首页仍显示「配置 ChatGPT」 | 检查当前目录是否仍包含已保存的模型和推理强度。重新选择后点「设为首选」。 |
+| 找不到启动按钮或提示沙盒不可用 | 确认安装了官方 0.1.76 Linux x64 程序，在运行 Science 的 Linux 环境检查 bubblewrap、socat 和用户命名空间。使用普通用户启动，Linux 桌面需有默认浏览器。 |
+| WSL2 断开或完全退出管理器 | 重新打开管理器，确认原发行版和首选模型，待模型目录刷新后点「启动自定义模式」尝试重连。若提示后台配置不同，请先停止空闲的自定义后台。 |
+| 点击「重新打开」仍是旧模型 | 该按钮复用当前后台。确认任务结束后，停止自定义后台并按新配置启动。 |
 
 ## 原包校验与离线安装
 
@@ -121,7 +145,48 @@ shasum -a 256 "$archive_dir/$zip_name"
 
 ## 在本机复测
 
-在 Apple Silicon Mac 的桌面会话中，从项目根目录运行。测试在私有临时目录构建带 `e2e` 标签的 Manager，使用隔离的用户目录、自动化套接字和合成模型服务。常规 `make build` 不包含自动化插件。
+请在仓库根目录运行。常规测试使用模拟账号或模型目录。以下真实目录检查需主动设置环境变量，不发送对话。
+
+### 已安装的模型来源
+
+在 macOS 和 Linux 上按需选择以下命令。检测 ChatGPT 目录需要主机上的官方 Codex 已使用 ChatGPT 账号登录，检测 Magpie 需要网关正在运行。
+
+```sh
+# 读取本机 Magpie 公开状态和匿名模型目录
+CS_TEST_MAGPIE_CATALOG=1 go test -count=1 -v ./internal/magpie -run '^TestInstalledGateway$'
+# 读取 ChatGPT 登录状态、模型目录和额度
+CS_TEST_CHATGPT_CATALOG=1 go test -count=1 -v ./internal/chatgpt -run '^TestInstalledCatalog$'
+# 仅 macOS，验证应用安装与签名
+CS_TEST_CHATGPT_INSTALL=1 go test -count=1 -v ./internal/chatgpt -run '^TestInstalledChatGPT$'
+```
+
+Windows 用户在主机的 PowerShell 中检查本机 ChatGPT 模型目录。
+
+```powershell
+$env:CS_TEST_CHATGPT_CATALOG = '1'
+try {
+    go test -count=1 -v ./internal/chatgpt -run '^TestInstalledCatalog$'
+} finally {
+    Remove-Item Env:CS_TEST_CHATGPT_CATALOG
+}
+```
+
+### Linux 自定义后台与 WSL2 转发程序
+
+在已启用沙盒的 Linux x64 系统上以普通用户运行。示例使用管理器默认安装路径，可改为官方 0.1.76 程序的绝对路径。
+
+```sh
+make wsl-relay
+CS_TEST_PINNED_LINUX="${XDG_DATA_HOME:-$HOME/.local/share}/cs-manager/bin/claude-science" \
+  CS_TEST_WSL_RELAY="$PWD/resources/wsl/manager-relay-linux-amd64" \
+  go test -count=1 -v ./internal/linuxworkspace -run '^TestPinned(Linux|WSL)Session$'
+```
+
+两项测试在临时用户目录启动官方程序的独立副本，检查未授权访问、一次性链接、模拟模型目录与停止流程。转发测试使用 Windows 包内同款 Linux 程序，未覆盖 Windows 主机的签名校验、真实登录和 `wsl.exe` 启动流程。
+
+### Mac 桌面窗口
+
+在 Apple Silicon Mac 的桌面会话中运行。测试在私有临时目录构建带 `e2e` 标签的 Manager，使用隔离的用户目录、自动化套接字和合成模型服务。常规 `make build` 不包含自动化插件。
 
 窗口测试结束或按 Ctrl+C 中断时，测试程序会等待其启动的后台退出，注销测试应用并删除临时目录。无法确认进程退出时，会报告保留的路径。需要留存截图和 `validation.json` 时，添加环境变量 `CS_MANAGER_E2E_KEEP_EVIDENCE=1`，测试会打印单独的证据目录。
 
@@ -132,7 +197,7 @@ CS_MANAGER_E2E=compact CS_MANAGER_E2E_INSPECT_INSTALLED=1 go test -count=1 -v ./
 
 以上两项通过模拟订阅和本机网关验证模型来源切换和连接检测，不访问本机 ChatGPT 账号。另使用本机测试服务验证目录请求，覆盖匿名访问、错误密钥、两种鉴权方式、密钥遮罩以及更换地址时清空密钥。`compact` 使用 690 × 480 的深色窗口。设置 `CS_MANAGER_E2E_INSPECT_INSTALLED=1` 会读取本机安装及签名。
 
-### 原版 Projects 与启动入口
+### Mac 原版 Projects 与启动入口
 
 以下两项需要已安装且签名匹配的官方 0.1.76。默认从 `/Applications/Claude Science.app` 读取，也可以用 `CS_MANAGER_E2E_SOURCE` 指定应用路径。两项测试只允许向模拟模型服务发送获取目录的 GET 请求，不输入提示或发送对话。
 
@@ -150,20 +215,7 @@ CS_MANAGER_E2E=download go test -count=1 -v ./tests/managere2e
 CS_MANAGER_E2E=download CS_MANAGER_E2E_SOURCE="/Applications/Claude Science.app" go test -count=1 -v ./tests/managere2e
 ```
 
-### 已安装的模型来源
-
-以下实机检查需要运行中的 Magpie 或已安装的官方 ChatGPT。常规测试不会调用真实账号。
-
-```sh
-# 读取本机 Magpie 公开状态和匿名模型目录
-CS_TEST_MAGPIE_CATALOG=1 go test -count=1 -v ./internal/magpie -run '^TestInstalledGateway$'
-# 只验证 ChatGPT 安装与签名
-CS_TEST_CHATGPT_INSTALL=1 go test -count=1 -v ./internal/chatgpt -run '^TestInstalledChatGPT$'
-# 读取登录状态、模型目录和额度，不发起推理
-CS_TEST_CHATGPT_CATALOG=1 go test -count=1 -v ./internal/chatgpt -run '^TestInstalledCatalog$'
-```
-
-### 离线安装
+### Mac 离线安装
 
 可用已保留的官方 arm64 原包在临时目录验证离线安装。测试模拟清单不可用，检查应用签名和版本，不启动应用。
 

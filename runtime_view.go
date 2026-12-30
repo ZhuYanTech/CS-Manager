@@ -91,12 +91,14 @@ func (w *window) wslView(c *ui.Context) {
 		summary(c, "已安装 CS "+current.Version, serviceStatus(current.Running), func() {
 			ui.PrimaryButton(c.Key("launch"), "在浏览器中打开 CS").Disabled(busy).OnClick(func() { w.doWSL("launch", current.Distro) })
 		})
+		w.portableControls(c, current.Distro, true)
 		if current.Running != nil && *current.Running {
 			ui.Button(c.Key("stop"), "停止 CS 后台").AlignSelf(ui.End).Disabled(busy).OnClick(func() { w.confirm = "stop-wsl" })
 			w.ask(c, "stop-wsl", "停止 "+current.Distro+" 中的 CS？", "正在运行的任务可能中断，请先保存工作。", "确认停止", func() { w.doWSL("stop", current.Distro) })
 		}
 		return
 	}
+	w.portableControls(c, w.path, false)
 	title, detail, label := "尚未安装", "自动部署支持 Ubuntu 和 Debian。", "部署官方 CS"
 	switch s.WSLStage {
 	case "restart":

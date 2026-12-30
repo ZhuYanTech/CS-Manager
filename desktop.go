@@ -144,6 +144,9 @@ func (w *window) desktop() {
 		if w.gateway.cancel != nil {
 			w.gateway.cancel()
 		}
+		if w.portable != nil {
+			w.portable.close()
+		}
 		quitting = true
 	})
 	mygo.App.OnQuitCanceled(func() { quitting = false })

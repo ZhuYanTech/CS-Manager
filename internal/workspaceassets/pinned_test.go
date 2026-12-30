@@ -57,19 +57,7 @@ func TestPinnedOfficial(t *testing.T) {
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))
 	t.Run("Node", func(t *testing.T) {
-		check := func(name string, data []byte) {
-			t.Helper()
-			runNode(t, name, data, "--input-type=module", "--check")
-		}
-		check("Bun entry", entry)
-		scripts := 0
-		for _, name := range names {
-			if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") {
-				check(name, web[name])
-				scripts++
-			}
-		}
-		t.Logf("syntax checked Bun and %d web scripts", scripts)
+		checkScripts(t, entry, web)
 		sources := make(map[string]string)
 		for _, script := range []string{indexScript, panelScript, projectScript, connectorScript, "MSAPreview-ekriz73l.js"} {
 			stem := strings.TrimSuffix(script, ".js")
@@ -99,6 +87,19 @@ func TestPinnedOfficial(t *testing.T) {
 	})
 }
 
+func checkScripts(t *testing.T, entry []byte, web map[string][]byte) {
+	t.Helper()
+	runNode(t, "Bun entry", entry, "--input-type=module", "--check")
+	scripts := 0
+	for _, name := range slices.Sorted(maps.Keys(web)) {
+		if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") {
+			runNode(t, name, web[name], "--input-type=module", "--check")
+			scripts++
+		}
+	}
+	t.Logf("syntax checked Bun and %d web scripts", scripts)
+}
+
 func checkEntry(t *testing.T, entry []byte) {
 	t.Helper()
 	for _, marker := range []string{
@@ -114,10 +115,14 @@ func checkEntry(t *testing.T, entry []byte) {
 	if !bytes.Contains(entry, []byte("Directory is not under $HOME or a granted root.")) {
 		t.Fatal("missing native path grant check")
 	}
-	// Compression can vary between zlib implementations. Undo that one encoding
-	// and padding, then compare all JS against the previous builder's output
-	// with only the Manager-owned stop branch substituted.
-	prefix, rest, ok := bytes.Cut(entry, []byte(`enc=Ft("node:zlib").inflateSync(Buffer.from("`))
+	checkNormalizedEntry(t, entry, "enc", "Ft", "8f41c62cb3740b0e50a23b65937a928b0d62882db62774cee9ae908f1f57501a")
+}
+
+// Compression can vary between zlib implementations. Undo that one encoding
+// and the padding before comparing the full entry with the expected digest.
+func checkNormalizedEntry(t *testing.T, entry []byte, variable, require, want string) {
+	t.Helper()
+	prefix, rest, ok := bytes.Cut(entry, []byte(variable+"="+require+`("node:zlib").inflateSync(Buffer.from("`))
 	packed, suffix, end := bytes.Cut(rest, []byte(`","base64")).toString()`))
 	if !ok || !end {
 		t.Fatal("missing encoded helper")
@@ -129,13 +134,13 @@ func checkEntry(t *testing.T, entry []byte) {
 	defer r.Close()
 	hash := sha256.New()
 	hash.Write(prefix)
-	hash.Write([]byte("enc=`"))
+	hash.Write([]byte(variable + "=`"))
 	if _, err := io.Copy(hash, r); err != nil {
 		t.Fatal(err)
 	}
 	hash.Write([]byte("`"))
 	hash.Write(bytes.TrimRight(suffix, " "))
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "8f41c62cb3740b0e50a23b65937a928b0d62882db62774cee9ae908f1f57501a" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != want {
 		t.Fatalf("unexpected normalized entry SHA-256: %s", got)
 	}
 }

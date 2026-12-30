@@ -1,5 +1,5 @@
-// Package workspaceassets prepares the private runtime from the pinned macOS
-// arm64 0.1.76 CLI. The caller verifies the source bundle and signs the result.
+// Package workspaceassets prepares a private runtime from the pinned macOS
+// arm64 or Linux x64 0.1.76 CLI. The macOS caller verifies and signs bundles.
 package workspaceassets
 
 import (
@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// CLIHash identifies the only accepted source executable.
+	// CLIHash identifies the only accepted macOS source executable.
 	CLIHash  = "a19b46594710cb3d00192d3a66100d546f6e8d8638675d7b77001f94118494e2"
 	bunStart = 88227840
 	jsStart  = bunStart + 8

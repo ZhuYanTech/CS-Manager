@@ -93,19 +93,28 @@ func compactEntry(source string) (string, error) {
 		}
 		edits = append(edits, edit{source[start:end], region})
 	}
-	literal := regexp.MustCompile("enc=`(def _operon_unpack[^`$\\\\]+)`").FindAllStringSubmatch(source, 2)
+	unpacker, err := packUnpacker(source, "enc", "Ft")
+	if err != nil {
+		return "", err
+	}
+	return rewrite(source, append(edits, unpacker)...)
+}
+
+// The generated variable names differ across Bun targets, but the unpacker
+// itself must remain a single plain string without escapes or interpolation.
+func packUnpacker(source, variable, require string) (edit, error) {
+	literal := regexp.MustCompile(regexp.QuoteMeta(variable)+"=`(def _operon_unpack[^`$\\\\]+)`").FindAllStringSubmatch(source, 2)
 	if len(literal) != 1 {
-		return "", errors.New("未找到唯一的静态解包脚本")
+		return edit{}, errors.New("未找到唯一的静态解包脚本")
 	}
 	var compressed bytes.Buffer
 	w := zlib.NewWriter(&compressed)
 	if _, err := w.Write([]byte(literal[0][1])); err != nil {
-		return "", err
+		return edit{}, err
 	}
 	if err := w.Close(); err != nil {
-		return "", err
+		return edit{}, err
 	}
 	packed := base64.StdEncoding.EncodeToString(compressed.Bytes())
-	edits = append(edits, edit{literal[0][0], `enc=Ft("node:zlib").inflateSync(Buffer.from("` + packed + `","base64")).toString()`})
-	return rewrite(source, edits...)
+	return edit{literal[0][0], variable + "=" + require + `("node:zlib").inflateSync(Buffer.from("` + packed + `","base64")).toString()`}, nil
 }

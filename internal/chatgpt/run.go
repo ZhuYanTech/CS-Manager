@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Discover queries the signed local app server for the current account's
+// Discover queries the local Codex app server for the current account's
 // plan, visible models, and (when available) quota windows.
 func Discover(ctx context.Context, apps []string) (Catalog, error) {
 	lookup, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -42,13 +42,9 @@ func serve(ctx context.Context, path string) (Catalog, error) {
 		return Catalog{}, errors.New("无法创建 ChatGPT 临时目录。")
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, path, "app-server", "--stdio",
+	cmd := Command(ctx, path, home, dir, "app-server", "--stdio",
 		"--forced-login-method", "chatgpt", "--log-dir", dir,
 		"-c", `model_provider="openai"`)
-	cmd.Dir = dir
-	// Don't pass API keys, provider URLs, custom CODEX_HOME, project paths or
-	// manager configuration to Codex. It resolves its own default login.
-	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, "TMPDIR=" + dir}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return Catalog{}, errProtocol
@@ -80,4 +76,12 @@ func serve(ctx context.Context, path string) (Catalog, error) {
 		return Catalog{}, err
 	}
 	return readCatalog(s)
+}
+
+// Command uses the host user's default Codex login. Neither the workspace's
+// environment nor provider keys are forwarded to discovery or inference.
+func Command(ctx context.Context, bin, home, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	configureCommand(cmd, home, dir)
+	return cmd
 }

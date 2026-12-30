@@ -1,10 +1,10 @@
 # CS Manager
 
-CS Manager detects and manages Claude Science installations. The npm launcher requires Node.js 20 or later on Apple Silicon macOS, Linux x64, or Windows x64. Use a Node.js build for the target architecture.
+Install, update and launch standalone Claude Science. Use its native sign-in or open Projects with a model from your existing ChatGPT subscription. On macOS you can also use a custom API or a local Magpie gateway in Projects.
 
-## Install
+## Install and update
 
-For a new global installation, run the following commands once the package is available on the public registry.
+Use Node.js 20 or later for your platform and CPU. **On Windows, run these commands on the Windows host**, for example in PowerShell. Claude Science runs inside WSL2.
 
 ```sh
 npm install --global --ignore-scripts @zhuyan-tech/cs-manager
@@ -12,67 +12,75 @@ cs-manager --version
 cs-manager
 ```
 
-If npm reports E404, keep using your current version or install a trusted local tarball. You can also download a standalone app from [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases). npm updates leave standalone apps untouched.
+The npm package includes the manager for all three platforms. Claude Science is installed separately. Use the home page to install it if needed.
 
-### Migrate an old global installation
-
-If you installed `@cretu/cs-manager` globally from a local tarball, switch packages once. The GitHub release of v1.5.3 had no corresponding public npm release under that name. The old launcher checks only the old package name.
-
-Keep the old tarball for rollback. In an empty directory, run `npm pack @zhuyan-tech/cs-manager@1.5.4 --ignore-scripts` or copy a trusted new tarball into the directory. **Wait until you have the new file before uninstalling the old package.** Quit CS Manager from the menu bar or tray. Both packages provide the same `cs-manager` command, so remove the old package first. For a new offline installation, skip the uninstall command. Adjust the filename for your version.
+To update, save your work, let tasks finish and quit CS Manager from the menu bar or tray. Closing the window may leave it running.
 
 ```sh
-npm uninstall --global --ignore-scripts @cretu/cs-manager
-npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.5.4.tgz
+cs-manager self-update
 cs-manager --version
+cs-manager
 ```
 
-To prepare a tarball from source on an Apple Silicon Mac, run `make package` at the repository root, then `cd npm && npm pack`. The npm tarball contains the manager. The official Claude Science archive is separate.
+You can also use **管理器更新** in the app. Quit and relaunch with `cs-manager` after updating. The updater installs newer versions from npm with lifecycle scripts disabled. For a local install, `npx` or a [standalone download](https://github.com/ZhuYanTech/CS-Manager/releases), update through the original installation method.
 
-## Applications and model discovery
+## Choose a mode
 
-On macOS, **Native mode** (原生模式) opens the official Claude Science app or web interface and uses the official sign-in process.
+**Native mode** (原生模式) opens the official Claude Science app or browser interface and requires the usual Claude sign-in and access.
 
-**Custom mode** (自定义模式) requires the signed Claude Science 0.1.76 app. Version 1.5.3 restores the Projects interface, history and model selection used by CS Manager 1.4.4. Folder grants, tool approvals and file downloads are available in the same interface. The app and web view share one background service. Select a preferred model under the gear → 模型配置, return home and launch the app or web view. Custom mode uses your chosen provider without signing in to Claude or using Claude cloud entitlements. Each provider has its own access requirements.
+**Custom mode** (自定义模式) requires a verified installation of Claude Science 0.1.76. Projects uses your selected model provider without requiring a Claude sign-in or using Claude cloud entitlements. The provider's access requirements and usage limits still apply.
 
-Local Anthropic Messages endpoints that accept requests without a key, including compatible Magpie gateways, connect directly. For other sources, CS Manager runs an in-memory adapter connected to the Science project through a private local socket. Supported API types include Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. Use HTTPS for remote endpoints. Loopback endpoints can use HTTP. ChatGPT connects through local Codex. Science handles tool execution and approvals. Tool support depends on the model and protocol.
+| Desktop host | Claude Science in custom mode | Model sources in Projects |
+| --- | --- | --- |
+| macOS 13+ on Apple Silicon | Signed macOS app or browser | ChatGPT, custom API, Magpie |
+| Windows x64 | Linux x64 CLI in the selected WSL2 distribution, opened in the Windows browser | ChatGPT via Windows Codex |
+| Linux x64 | Linux x64 CLI, opened in the desktop browser | ChatGPT via the current Linux user's Codex |
 
-Choose a model that supports image input to analyze images and tool-generated plots. ChatGPT and both OpenAI adapters send embedded images to the selected provider. The adapters accept up to 5 MiB per image and 32 MiB per request including encoded attachments and history. For PDFs, use a compatible API or send page images or text to ChatGPT.
+Windows and Linux also support catalog checks for custom APIs and Magpie. Linux and WSL2 require a working sandbox, including `bubblewrap` and `socat`. Use a regular Linux user. The Linux GUI needs a desktop session and GTK 3.
 
-Keep CS Manager running when using the adapter. After quitting, reopen CS Manager, reenter any required API or gateway key and restart the custom service. Stop the service before backing up the entire `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/` directory, including the original database and encryption key. Native mode uses its own data.
+## Use an existing ChatGPT subscription
 
-Click the gear to open settings. Model configuration is the default page.
+1. Make sure the official Codex client can use your ChatGPT sign-in on the **desktop host**. On macOS the manager checks the signed Codex executable bundled with ChatGPT or Codex. Windows uses the host sign-in, so WSL2 needs no Codex installation or login. On Linux use the same Linux account that runs CS Manager.
+2. Open **模型配置 → ChatGPT** from the gear on macOS or the sidebar on Windows and Linux. Click **测试连接** to refresh the catalog. Choose a model and reasoning effort, then click **设为首选**.
+3. Return home. On macOS choose **自定义模式** and launch the app or browser. On Windows and Linux click **启动自定义模式**. Windows users should first select the WSL2 distribution containing Science.
+4. Keep CS Manager running. To change the preferred model or distribution, let tasks finish, stop the custom service and reopen it with the new settings.
 
-| Setting | Purpose |
+A **green dot** means the last model catalog request succeeded. The elapsed time includes fetching the catalog. Checks send no chat messages and cannot verify generation speed, model permissions or image support. Plan and quota details appear when available.
+
+The Windows helper carries requests over private process pipes. Codex and its credentials stay on the host. During actual use, the selected provider receives conversation content, including embedded images and relevant tool results. Claude Science handles tool approval and execution.
+
+## Troubleshooting
+
+- **No ChatGPT models** — Check the default account in the host's official Codex client, then retry **测试连接**. A browser session or API key alone is insufficient. See [supported installation locations](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#chatgpt).
+- **Claude asks you to sign in** — Check which launch button you used. The original browser button opens native mode. To use ChatGPT, set it as the preferred model and start custom mode.
+- **Image or PDF rejected** — Choose an image-capable model. The ChatGPT and OpenAI adapters allow up to 5 MiB per image and 32 MiB per request, including encoded attachments and history. For ChatGPT, send page images or extracted text from PDFs.
+- **Custom API on macOS** — Choose Anthropic Messages, OpenAI Chat Completions or OpenAI Responses. Use HTTPS for remote endpoints. Loopback endpoints can use HTTP. API and gateway keys stay in memory, so reenter them after quitting.
+- **Offline install** — Download the `.tgz` from [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) and verify it against `SHA256SUMS`. Run `npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.5.6.tgz` with the downloaded filename.
+- **Migrating from `@cretu/cs-manager`** — Obtain the new archive first and keep the old one for rollback. Both packages provide the same command. Quit the manager, run `npm uninstall --global --ignore-scripts @cretu/cs-manager`, then install the new archive as above.
+- **macOS cache signature error** — Quit CS Manager and remove only the affected version directory under `~/Library/Caches/com.cretu.cs-manager.npm/`. The launcher extracts and verifies the signed app again on the next start.
+
+## Back up custom projects
+
+Native and custom modes use separate data directories. Stop the custom service before copying the **entire** directory, including the database and original encryption key.
+
+| System | Custom project data |
 | --- | --- |
-| 返回首页 | Return to the mode selector and launch controls |
-| 模型配置 | Check connections, measure elapsed time and retrieve model lists |
-| 本机服务 | Configure a local Anthropic Messages service |
-| 安装管理 | Detect, install, update or restore Claude Science, or use 打开 Claude to open Claude Desktop |
-| 管理器更新 | Check for CS Manager updates on npm |
+| macOS | `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/` |
+| Linux or the selected WSL2 distribution | `~/.cs-manager/science/home/.claude-science/` |
 
-Model configuration supports custom APIs and a running local Magpie gateway. On macOS it also detects supported ChatGPT sign-ins via the signed Codex executable bundled with a local OpenAI app. The plan and quota depend on the account and the information returned. A green dot means the last catalog request succeeded. The displayed time includes catalog retrieval. These read-only checks send no chat messages and do not test inference access. API keys and gateway keys stay in memory until you quit the manager.
+See the [project guide](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md) for offline macOS installation, attachments and model configuration.
 
-## Offline Claude Science installation on macOS
+## Command reference
 
-Keep the original arm64 ZIP for Claude Science 0.1.76, build `806773b6`. Place the unmodified file at the path below. Repacked archives and symbolic links cannot be used.
+| Command | Purpose |
+| --- | --- |
+| `cs-manager --version` | Print the manager version |
+| `cs-manager self-update` | Update the global npm manager package |
+| `cs-manager check-update` | Check the Claude Science installation |
+| `cs-manager install` | Install or update Claude Science on macOS or Linux |
+| `cs-manager launch` | Open native Claude Science |
+| `cs-manager launch "Ubuntu-24.04"` | Open native Science in a named WSL2 distribution |
+| `cs-manager launch-local` | Open the native browser interface |
+| `cs-manager start` / `cs-manager stop` | Manage the native service on macOS or Linux |
 
-```text
-~/Library/Application Support/CS Manager/archives/0.1.76-806773b6/Claude-Science-Desktop-darwin-arm64.zip
-```
-
-The original file is 207,663,498 bytes with SHA-256 `c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb`. Quit the standalone app and stop its background service, then run `cs-manager check-update` and `cs-manager install`. The manager checks the official feed first. If the feed is unavailable or points to the exact archived build, installation can use the verified local ZIP. The installer checks the signature, version and signing fingerprint before replacing the application. It refuses invalid manifests, damaged archives and downgrades. Native mode still requires official account access.
-
-## Commands and updates
-
-- `cs-manager --version` prints the bundled manager version.
-- `cs-manager check-update` checks Claude Science. On macOS and Linux, `cs-manager install` installs or updates Claude Science. The macOS installer verifies the expected release again before making changes.
-- `cs-manager launch` opens the official macOS application. `cs-manager launch-local` opens the local web interface. Use `cs-manager start` and `cs-manager stop` for the official background service on macOS or Linux.
-- `cs-manager self-update` or `cs-manager update` updates a global npm installation of CS Manager. It checks the public registry, skips older or equal versions, and installs the exact newer version with lifecycle scripts disabled. Arguments such as `update <version>` go to the Claude Science CLI handler. After a manager update, quit CS Manager from the menu bar or tray and run `cs-manager` again. Closing the window alone can leave the previous process running.
-
-The launcher sets `CS_MANAGER_NPM_MANAGED=1` for the app only when its package directory matches `@zhuyan-tech/cs-manager` under the global module directory reported by the `npm` on `PATH`. It clears any inherited value on other launches. Local installs, `npx`, and linked source checkouts can run the app. To change their version, use the installation method that created them.
-
-The npm package includes all three platform builds. Linux and Windows launch the bundled executable directly. On macOS, the CLI extracts the signed app on first launch under `~/Library/Caches/com.cretu.cs-manager.npm/<version>-<archive-sha256>` using a private staging directory and an atomic rename. It verifies the macOS code signature before installing the cache entry and before executing the app. If a cached signature fails verification, quit the app and remove the affected cache directory to extract a fresh copy on the next launch.
-
-## Publishing
-
-From the repository root, `make package` builds and signs `dist/CS Manager.app` and archives it with `ditto --keepParent`. Set `VERSION` and `npm/package.json` to the same version. Configure npm trusted publishing for `@zhuyan-tech/cs-manager` with GitHub Actions owner `ZhuYanTech`, repository `CS-Manager`, and workflow filename `release.yml`. Pushing a matching `v<version>` tag runs CI. Once CI passes, separate jobs publish the tarball to npm using OIDC and attach the same tarball, macOS ZIP, Linux binary, Windows executable, and `SHA256SUMS` to the GitHub Release.
+For source builds and the GitHub Actions release process, see the [repository README](https://github.com/ZhuYanTech/CS-Manager#readme).

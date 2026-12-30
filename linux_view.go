@@ -70,6 +70,7 @@ func (w *window) linuxView(c *ui.Context) {
 			}
 		}
 	})
+	w.portableControls(c, w.path, installed && h.Desktop && h.SandboxIssue == "" && len(h.Missing) == 0)
 	if installed {
 		detailRow(c, "运行环境", h.Distro, func() {
 			if active {

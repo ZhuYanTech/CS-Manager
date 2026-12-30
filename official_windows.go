@@ -106,13 +106,14 @@ func launchOriginal(path string) error {
 		}
 		path = found[0].Distro
 	}
-	return wsl.Launch(ctx, runWSL, path, func(target string) error {
-		uri, err := windows.UTF16PtrFromString(target)
-		if err != nil {
-			return err
-		}
-		return windows.ShellExecute(0, nil, uri, nil, nil, windows.SW_SHOWNORMAL)
-	})
+	return wsl.Launch(ctx, runWSL, path, openBrowser)
+}
+func openBrowser(target string) error {
+	uri, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, uri, nil, nil, windows.SW_SHOWNORMAL)
 }
 
 func installOfficial(context.Context, string, string) (string, error) { return "", noChannel }

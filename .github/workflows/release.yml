@@ -52,7 +52,9 @@ jobs:
         run: |
           files=(CS-Manager-darwin-arm64.zip cs-manager-linux-x64 cs-manager-win32-x64.exe "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz")
           sha256sum "${files[@]}" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          notes=(--generate-notes)
+          if [[ -s notes.md ]]; then notes=(--notes-file notes.md); fi
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "${notes[@]}"
   publish-existing:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

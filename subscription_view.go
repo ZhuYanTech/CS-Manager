@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -77,7 +78,14 @@ func (w *window) subscriptionView(c *ui.Context) {
 					if connected {
 						connectionStatus(c, s.elapsed, fmt.Sprintf("%s · %d 个模型", s.planLabel(), len(s.catalog.Models)))
 					} else {
-						ui.Text(c, "通过本机 ChatGPT 或 Codex 连接").TextColor(t.TextMuted)
+						hint := "通过本机 ChatGPT 或 Codex 连接"
+						switch runtime.GOOS {
+						case "windows":
+							hint = "使用 Windows 主机登录，无需在 WSL2 登录"
+						case "linux":
+							hint = "使用当前 Linux 用户的 Codex 登录"
+						}
+						ui.Text(c, hint).TextColor(t.TextMuted)
 					}
 				})
 				if s.cancel != nil {
@@ -143,7 +151,14 @@ func (w *window) subscriptionView(c *ui.Context) {
 				}
 			})
 		}
-		ui.Text(c, "通过本机 Codex 读取账号和模型目录，测速不会发送对话。").FillWidth().LineHeight(1.45).TextColor(t.TextMuted)
+		note := "通过本机 Codex 读取账号和模型目录，测速不会发送对话。"
+		switch runtime.GOOS {
+		case "windows":
+			note = "使用 Windows 主机的 Codex 登录。测速不会发送对话。"
+		case "linux":
+			note = "使用 Linux 主机的 Codex 登录。测速不会发送对话。"
+		}
+		ui.Text(c, note).FillWidth().LineHeight(1.45).TextColor(t.TextMuted)
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			ui.Spacer(c)
 			preferred := len(w.library.items) > 0 && w.library.items[0] == s.preference()

@@ -16,3 +16,10 @@ for (const [file, format] of [['cs-manager-linux-x64', 'ELF 64-bit LSB'], ['cs-m
   const description = execFileSync('/usr/bin/file', ['-b', path.join(root, 'npm/assets', file)], { encoding: 'utf8' });
   assert(description.includes(format) && description.includes('x86-64'), `Unexpected binary for ${file}: ${description}`);
 }
+
+// A plain Windows go build can run native mode without the WSL component.
+// The npm release must include the exact helper built by make package.
+const relay = fs.readFileSync(path.join(root, 'resources/wsl/manager-relay-linux-amd64'));
+const windows = fs.readFileSync(path.join(root, 'npm/assets/cs-manager-win32-x64.exe'));
+assert(relay.toString('ascii', 0, 4) === '\x7fELF' && windows.includes(relay),
+  'The Windows package is missing the current WSL2 helper. Run make package.');

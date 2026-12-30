@@ -29,6 +29,8 @@ jobs:
           mkdir "$RUNNER_TEMP/release"
           npm pack --pack-destination "$RUNNER_TEMP/release"
           cp assets/CS-Manager-darwin-arm64.zip assets/cs-manager-linux-x64 assets/cs-manager-win32-x64.exe "$RUNNER_TEMP/release/"
+          notes="../docs/releases/$(cat ../VERSION).md"
+          if [[ -f "$notes" ]]; then cp "$notes" "$RUNNER_TEMP/release/notes.md"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: cs-manager-package
@@ -47,6 +49,9 @@ jobs:
           go-version-file: go.mod
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - name: Build the WSL2 helper for native tests
+        shell: bash
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o resources/wsl/manager-relay-linux-amd64 ./cmd/manager-relay
       - run: go test ./...
       - run: go vet ./...
       - shell: bash
@@ -61,7 +66,7 @@ jobs:
           export HOME="$RUNNER_TEMP/cs-home" XDG_DATA_HOME="$RUNNER_TEMP/cs-data"
           mkdir -p "$HOME" "$XDG_DATA_HOME"
           ./cs-manager-smoke.exe install
-          ./cs-manager-smoke.exe check-update | tee /dev/stderr | jq -e '.linux.ID == "ubuntu" and .Installed.Version == .Latest and .Available == false and .linux.Active == false'
+          ./cs-manager-smoke.exe check-update | tee "$RUNNER_TEMP/installed.json" /dev/stderr | jq -e '.linux.ID == "ubuntu" and .Installed.Version == .Latest and .Available == false and .linux.Active == false'
           trap './cs-manager-smoke.exe stop' EXIT
           if ! /usr/bin/bwrap --unshare-user --ro-bind / / -- /bin/true; then
             ./cs-manager-smoke.exe check-update | jq -e '.linux.SandboxIssue | length > 0'
@@ -75,6 +80,18 @@ jobs:
           ./cs-manager-smoke.exe check-update | jq -e '.linux.Active == true'
           ./cs-manager-smoke.exe stop
           ./cs-manager-smoke.exe check-update | jq -e '.linux.Active == false'
+      - name: Verify direct Linux and WSL model catalogs without an account
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export CS_TEST_PINNED_LINUX="$RUNNER_TEMP/cs-data/cs-manager/bin/claude-science"
+          export CS_TEST_WSL_RELAY="$PWD/resources/wsl/manager-relay-linux-amd64"
+          version=$(jq -er '.Installed.Version' "$RUNNER_TEMP/installed.json")
+          if [[ "$version" != "0.1.76" ]]; then
+            echo "::warning::The installed Linux CLI differs from the pinned custom runtime. Skipping its integration tests."
+            exit 0
+          fi
+          go test -count=1 -v -run '^TestPinned(Linux|WSL)Session$' ./internal/linuxworkspace
       - name: Probe WSL onboarding on Windows without changing host features
         if: runner.os == 'Windows'
         shell: pwsh

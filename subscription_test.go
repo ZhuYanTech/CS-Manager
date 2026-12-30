@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -113,7 +112,7 @@ func TestSubscriptionModelSelection(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	assertNoChat(t, tt)
-	if tt.HasText("用于自定义模式") != (runtime.GOOS == "darwin") || w.trayMenu(func() {}).ItemByID("copy") == nil {
+	if !tt.HasText("用于自定义模式") || w.trayMenu(func() {}).ItemByID("copy") == nil {
 		t.Fatal(tt.Texts())
 	}
 	clickControl(t, tt, ui.RoleButton, "复制模型 ID")

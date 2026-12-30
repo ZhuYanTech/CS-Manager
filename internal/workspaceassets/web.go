@@ -23,6 +23,21 @@ func webFiles(data, picker []byte) (map[string][]byte, error) {
 	if err := replacePicker(web, picker); err != nil {
 		return nil, err
 	}
+	if err := adaptModelUI(web); err != nil {
+		return nil, err
+	}
+	key := "assets/" + indexScript
+	text, err := applyNativeDownloads(string(web[key]))
+	if err != nil {
+		return nil, err
+	}
+	web[key] = []byte(text)
+	return relabel(web)
+}
+
+// Both pinned distributions ship identical web assets. Only the native macOS
+// web view needs a Finder picker and special handling for WKDownload.
+func adaptModelUI(web map[string][]byte) error {
 	for script, changes := range map[string][]edit{
 		indexScript: {
 			{`(t==null?void 0:t.authenticated)===!1){const i=e.pathname+e.search;`, `(t==null?void 0:t.authenticated)===!1&&t.api_mode!==!0){const i=e.pathname+e.search;`},
@@ -49,20 +64,14 @@ func webFiles(data, picker []byte) (map[string][]byte, error) {
 		key := "assets/" + script
 		text, err := rewrite(string(web[key]), changes...)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", key, err)
+			return fmt.Errorf("%s: %w", key, err)
 		}
 		if script == connectorScript {
 			text = `import{cM as useConnectorAuth}from"./` + indexScript + "\";\n" + text
 		}
 		web[key] = []byte(text)
 	}
-	key := "assets/" + indexScript
-	text, err := applyNativeDownloads(string(web[key]))
-	if err != nil {
-		return nil, err
-	}
-	web[key] = []byte(text)
-	return relabel(web)
+	return nil
 }
 
 // WKDownload exposes only the initial URL. Fetch private files under the

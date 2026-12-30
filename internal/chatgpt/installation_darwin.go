@@ -94,3 +94,8 @@ func findSigned(ctx context.Context, apps []string, verify func(context.Context,
 	}
 	return "", result
 }
+
+func configureCommand(cmd *exec.Cmd, home, dir string) {
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, "TMPDIR=" + dir}
+}
