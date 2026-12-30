@@ -40,7 +40,7 @@ func (w *window) doLinux(action string) {
 }
 
 func (w *window) linuxView(c *ui.Context) {
-	w.homeHeader(c, "刷新状态")
+
 	s := w.state
 	h := s.Linux
 	if h == nil {
@@ -62,7 +62,7 @@ func (w *window) linuxView(c *ui.Context) {
 		switch {
 		case !installed && canInstall:
 			ui.PrimaryButton(c.Key("install"), "安装官方 CS").Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
-		case installed && h.Active != nil && h.SandboxIssue == "" && len(h.Missing) == 0:
+		case installed && s.Installed.Version == scienceVersion && h.Active != nil && h.SandboxIssue == "" && len(h.Missing) == 0:
 			if h.Desktop {
 				ui.PrimaryButton(c.Key("launch"), "打开浏览器工作区").Disabled(busy).OnClick(func() { w.doLinux("launch") })
 			} else if !active {
@@ -70,26 +70,15 @@ func (w *window) linuxView(c *ui.Context) {
 			}
 		}
 	})
-	w.portableControls(c, w.path, installed && h.Desktop && h.SandboxIssue == "" && len(h.Missing) == 0)
+
 	if installed {
 		detailRow(c, "运行环境", h.Distro, func() {
 			if active {
 				ui.Button(c.Key("stop"), "停止 CS 后台").Disabled(busy).OnClick(func() { w.confirm = "linux-stop" })
 			}
 		})
-		detailRow(c, "安装位置", w.path, nil)
 	}
-	if s.Latest != "" {
-		version := s.Latest
-		if s.Available && active {
-			version += "，停止后台后可更新"
-		}
-		detailRow(c, "官方版本", version, func() {
-			if installed && canInstall {
-				ui.Button(c.Key("update"), "更新官方 CS").Disabled(busy).OnClick(func() { w.confirm = "linux-install" })
-			}
-		})
-	}
+	ui.Button(c.Key("check"), "刷新状态").Disabled(busy).OnClick(w.refresh)
 	for _, issue := range []string{h.SandboxIssue, h.RuntimeError} {
 		if issue != "" {
 			ui.Text(c, issue).FillWidth().Selectable().Role(ui.RoleAlert)

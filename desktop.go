@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"log"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -41,7 +42,7 @@ func (w *window) trayMenu(show func()) *mygo.Menu {
 	}
 	items := []*mygo.MenuItem{item("show", "显示 CS Manager", "", nil), mygo.Separator()}
 	items = append(items, w.launchMenu(item)...)
-	items = append(items, item("check", "检查 Claude Science 状态", homePage, w.checkHome), item("models", modelsPage, modelsPage, nil))
+	items = append(items, item("check", "检查 Claude Science 状态", homePage, w.checkHome), item("models", "系统配置", modelsPage, w.openSettings))
 	if len(w.library.items) != 0 {
 		items = append(items, &mygo.MenuItem{ID: "copy", Label: "复制首选模型 ID", Click: func(*mygo.MenuItem, *mygo.Window) {
 			if len(w.library.items) != 0 {
@@ -49,7 +50,7 @@ func (w *window) trayMenu(show func()) *mygo.Menu {
 			}
 		}})
 	}
-	return mygo.NewMenu(append(items, mygo.Separator(), item("update", "检查管理器更新", aboutPage, w.checkManager),
+	return mygo.NewMenu(append(items, mygo.Separator(), item("update", "检查管理器更新", modelsPage, func() { w.openSettings(); w.checkManager() }),
 		&mygo.MenuItem{ID: "quit", Role: mygo.RoleQuit, Label: "退出 CS Manager"}))
 }
 
@@ -108,7 +109,7 @@ func (w *window) desktop() {
 		}))
 	}
 	mygo.App.WhenReady(func() {
-		win = mygo.NewWindow(mygo.WindowOptions{Title: "CS Manager", Width: 780, Height: 590, MinWidth: 690, MinHeight: 480, Content: ui.View(w.view)})
+		win = mygo.NewWindow(mygo.WindowOptions{Title: "CS Manager v" + strings.TrimSpace(buildVersion), Width: 648, Height: 472, MinWidth: 620, MinHeight: 444, Content: ui.View(w.view)})
 		w.win, w.post = win, win.Update
 		w.observeLauncher(win)
 		tray, err := w.attachTray(show)
@@ -128,6 +129,7 @@ func (w *window) desktop() {
 				win.Invalidate()
 			}
 		})
+		w.startManagerUpdates()
 		w.refreshOnOpen()
 		w.scanGateway(true)
 	})
@@ -138,6 +140,7 @@ func (w *window) desktop() {
 			show()
 			return
 		}
+		w.cancelModelCheck()
 		if s := w.subscription; s != nil && s.cancel != nil {
 			s.cancel()
 		}

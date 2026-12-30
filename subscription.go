@@ -12,8 +12,9 @@ import (
 )
 
 type subscriptionSource struct {
-	elapsed time.Duration
-	scan    func(context.Context) (chatgpt.Catalog, error)
+	checkedAt time.Time
+	elapsed   time.Duration
+	scan      func(context.Context) (chatgpt.Catalog, error)
 
 	task          activity
 	cancel        context.CancelFunc
@@ -93,7 +94,7 @@ func (w *window) refreshSubscription(initial bool) {
 		return func() {
 			s.cancel = nil
 			if err == nil {
-				s.catalog, s.elapsed = catalog, elapsed
+				s.catalog, s.elapsed, s.checkedAt = catalog, elapsed, time.Now()
 				s.selectModel(s.model, s.effort)
 				// Never replace a form the user has already opened.
 				if initial && w.page != modelsPage && w.library.loadErr == nil && w.sourceTab == libraryTab &&

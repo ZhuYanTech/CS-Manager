@@ -48,7 +48,7 @@ func TestSelectedLaunch(t *testing.T) {
 			calls = append(calls, args[5])
 			switch args[5] {
 			case probe:
-				return []byte("claude-science 1.2.3\n"), nil
+				return []byte("claude-science 0.1.76\n"), nil
 			case status:
 				if ready {
 					return []byte(`{"running": true}`), nil

@@ -15,7 +15,7 @@ import (
 // The digest is for the original arm64 ZIP, not an extracted or re-packed
 // app. Trust neither a sidecar checksum nor a version supplied by a file.
 const (
-	officialArchiveBuild  = "806773b6"
+	officialArchiveBuild  = scienceBuild
 	officialArchiveName   = "Claude-Science-Desktop-darwin-arm64.zip"
 	officialArchiveURL    = releaseBase + officialArchiveBuild + "/" + officialArchiveName
 	officialArchiveSize   = 207663498
@@ -45,13 +45,27 @@ func copyPinnedArchive(ctx context.Context, dest io.Writer, src io.Reader) error
 	return ctx.Err()
 }
 
-// Read from one descriptor; only the verified copy inside the installer's
-// private staging directory is ever extracted. Never execute from the cache.
-func copyOfficialArchive(ctx context.Context, dest io.Writer) error {
+func macArchiveCandidate() (string, error) {
 	path, err := officialArchivePath()
+	if err != nil {
+		return "", err
+	}
+	return archiveCandidate(officialArchiveName, path, officialArchiveSize)
+}
+
+func copyOfficialArchive(ctx context.Context, dest io.Writer) error {
+	path, err := macArchiveCandidate()
 	if err != nil {
 		return err
 	}
+	if path == "" {
+		return os.ErrNotExist
+	}
+	return copyArchiveFile(ctx, path, dest)
+}
+
+// Never execute from the cache. Extract only the verified private copy.
+func copyArchiveFile(ctx context.Context, path string, dest io.Writer) error {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("无法打开本地官方归档：%w", err)
@@ -65,30 +79,30 @@ func copyOfficialArchive(ctx context.Context, dest io.Writer) error {
 }
 
 func stageOfficialArchive(ctx context.Context, r officialRelease, dest io.Writer) error {
-	// Even when the manifest is online, the matching binary may be retired.
-	// The cached bytes may only replace that exact version AND build.
-	if r.URL == officialArchiveURL && r.Version == pinnedVersion {
-		err := copyOfficialArchive(ctx, dest)
-		if r.fromArchive || !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else if r.fromArchive || r.URL == officialArchiveURL {
+	return stageMacArchive(ctx, r, dest, nil)
+}
+
+func stageMacArchive(ctx context.Context, r officialRelease, dest io.Writer, report installReport) error {
+	if r.URL != officialArchiveURL || r.Version != pinnedVersion {
 		return errors.New("官方归档与所选发布版本不匹配")
 	}
-	res, err := getRelease(ctx, r.URL)
+	file, cleanup, err := bundledArchive(ctx, officialArchiveName, report.send)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	report.send(20, "正在准备官方安装包")
+	if file != "" {
+		return copyArchiveFile(ctx, file, dest)
+	}
+	err = copyOfficialArchive(ctx, dest)
+	if r.fromArchive || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	res, err := getRelease(ctx, officialArchiveURL)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if r.URL == officialArchiveURL {
-		return copyPinnedArchive(ctx, dest, res.Body)
-	}
-	n, err := io.Copy(dest, io.LimitReader(res.Body, maxArchive+1))
-	if err != nil {
-		return fmt.Errorf("官方安装包下载中断：%w", err)
-	}
-	if n > maxArchive {
-		return errors.New("官方安装包超过大小限制")
-	}
-	return ctx.Err()
+	return copyPinnedArchive(ctx, dest, res.Body)
 }

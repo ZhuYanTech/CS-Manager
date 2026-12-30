@@ -13,6 +13,7 @@ import (
 )
 
 type gatewaySource struct {
+	checkedAt            time.Time
 	base, version, model string
 	elapsed              time.Duration
 	key                  sessionKey
@@ -76,7 +77,7 @@ func (w *window) scanGateway(automatic bool) {
 				g.model = ""
 				return
 			}
-			g.ids, g.elapsed = ids, elapsed
+			g.ids, g.elapsed, g.checkedAt = ids, elapsed, time.Now()
 			w.syncGateway()
 			if !slices.Contains(ids, g.model) {
 				g.model = ids[0]
@@ -95,10 +96,10 @@ func (w *window) gatewayView(c *ui.Context) {
 	g, t := &w.gateway, c.Theme()
 	busy := g.task.busy() || w.modelTask.busy()
 	ready := g.version != "" && slices.Contains(g.ids, g.model)
-	ui.Column(c.Key("magpie")).FillWidth().Gap(14).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).Padding(14).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "Magpie 本机网关").FontSize(17).Bold()
+	ui.Column(c.Key("magpie")).FillWidth().Gap(9).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Text(c, "Magpie 本机网关").FontSize(15).Bold()
 				if ready {
 					connectionStatus(c, g.elapsed, fmt.Sprintf("%s · %d 个模型", g.version, len(g.ids)))
 				} else if g.version != "" {

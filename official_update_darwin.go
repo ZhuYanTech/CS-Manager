@@ -23,7 +23,6 @@ import (
 
 const releaseBase = "https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/"
 const publisher = `=identifier "com.anthropic.claudescience" and anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW"`
-const maxArchive = 2 << 30
 
 type officialRelease struct {
 	Version string
@@ -244,27 +243,28 @@ func inspectMacInstallation(ctx context.Context, app string, id appIdentity) (up
 	return s, err
 }
 
+func localInstallState(app string) (updateState, error) {
+	return checkOfficial(context.Background(), app)
+}
+
 func checkOfficial(ctx context.Context, app string) (updateState, error) {
 	s, err := checkMacInstallation(ctx, app)
 	if err != nil {
 		return s, err
 	}
-	r, err := latestRelease(ctx)
-	if err != nil {
-		return s, err
-	}
-	s.setLatestMacRelease(r.Version)
-	s.ChannelAvailable = !r.fromArchive
+	s.setLatestMacRelease(scienceVersion)
+	archive, _ := macArchiveCandidate()
+	s.ChannelAvailable = archive == ""
 	return s, nil
 }
 
 func (s *updateState) setLatestMacRelease(version string) {
 	s.Latest = version
 	cmp, err := compareVersions(version, s.Installed.Version)
-	s.Available = s.DetectedPath == "" || (err == nil && (cmp > 0 || (cmp == 0 && !s.Installed.Official)))
+	s.Available = s.DetectedPath == "" || (err == nil && cmp > 0 && s.Installed.Official)
 }
 
-func downloadApp(ctx context.Context, r officialRelease, dir string) (string, error) {
+func downloadApp(ctx context.Context, r officialRelease, dir string, report installReport) (string, error) {
 	if !trustedAsset(r.URL) {
 		return "", errors.New("更新地址无效")
 	}
@@ -273,7 +273,7 @@ func downloadApp(ctx context.Context, r officialRelease, dir string) (string, er
 	if err != nil {
 		return "", err
 	}
-	copyErr := stageOfficialArchive(ctx, r, f)
+	copyErr := stageMacArchive(ctx, r, &installWriter{ctx: ctx, dest: f, report: report, total: officialArchiveSize}, report)
 	closeErr := f.Close()
 	if copyErr != nil {
 		return "", copyErr
@@ -281,12 +281,14 @@ func downloadApp(ctx context.Context, r officialRelease, dir string) (string, er
 	if closeErr != nil {
 		return "", fmt.Errorf("无法保存官方安装包：%w", closeErr)
 	}
+	report.send(82, "正在解压官方安装包")
 	if err := validateArchive(archive); err != nil {
 		return "", err
 	}
 	if err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", archive, dir).Run(); err != nil {
 		return "", errors.New("无法解压官方安装包")
 	}
+	report.send(90, "正在校验应用签名")
 	candidate := filepath.Join(dir, "Claude Science.app")
 	id, err := identifyApp(candidate)
 	if err != nil || !id.Official || id.Version != r.Version || r.URL == officialArchiveURL && id != pinnedSource() {
@@ -383,6 +385,31 @@ func installOfficial(ctx context.Context, app, expected string) (string, error) 
 }
 
 func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing bool) (string, error) {
+	return installMacPinned(ctx, app, expected, onlyIfMissing, nil, nil)
+}
+
+func installPinned(ctx context.Context, app string, before updateState, progress func(int, string)) (string, error) {
+	report := installReport(progress)
+	report.send(2, "正在检查本机安装")
+	_, err := installMacPinned(ctx, app, scienceVersion, before.DetectedPath == "", &before.Installed, report)
+	if err != nil {
+		return "", err
+	}
+	id, err := identifyApp(app)
+	if err != nil || id != pinnedSource() {
+		return "", errors.New("安装完成后无法确认官方应用签名与版本")
+	}
+	report.send(100, installSucceeded)
+	return "", nil
+}
+
+func installMacPinned(ctx context.Context, app, expected string, onlyIfMissing bool, observed *appIdentity, report installReport) (string, error) {
+	if expected != scienceVersion && !(onlyIfMissing && expected == "") {
+		return "", errors.New("仅支持官方 Claude Science " + scienceVersion)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	var backup string
 	err := requireStopped(app)
 	if err != nil {
@@ -405,15 +432,15 @@ func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing 
 				return err
 			}
 		}
-		r, err := latestRelease(ctx)
-		if err != nil {
-			return err
+		if observed != nil && before != *observed {
+			return errors.New("本机安装已变化，请重新检测版本")
 		}
-		if r.Version != expected && (!onlyIfMissing || expected != "") {
-			return errors.New("官方版本已变化，请重新检查更新")
+		if !missing && !before.Official {
+			return errors.New("未确认官方签名，已停止替换应用")
 		}
-		cmp, _ := compareVersions(r.Version, before.Version)
-		if !missing && (cmp < 0 || (cmp == 0 && before.Official)) {
+		r := officialRelease{Version: scienceVersion, URL: officialArchiveURL}
+		cmp, compareErr := compareVersions(r.Version, before.Version)
+		if !missing && (compareErr != nil || cmp <= 0) {
 			return errors.New("已是当前版本或更高版本")
 		}
 		dir, err := os.MkdirTemp(root, time.Now().UTC().Format("20060102T150405.000000000Z")+"-")
@@ -426,10 +453,12 @@ func installMacRelease(ctx context.Context, app, expected string, onlyIfMissing 
 				os.RemoveAll(dir)
 			}
 		}()
-		candidate, err := downloadApp(ctx, r, dir)
+		report.send(10, "正在准备官方安装包")
+		candidate, err := downloadApp(ctx, r, dir, report)
 		if err != nil {
 			return err
 		}
+		report.send(95, "正在安装 Claude Science")
 		after, err := identifyApp(candidate)
 		if err != nil || !after.Official || after.Version != r.Version || r.URL == officialArchiveURL && after != pinnedSource() {
 			return errors.New("安装前重新验证官方签名或发布版本失败")
@@ -535,8 +564,8 @@ func launchOriginal(app string) error {
 	if err != nil {
 		return err
 	}
-	if !id.Official {
-		return errors.New("当前安装使用本地签名。启动原版需要先安装官方签名的 Claude Science。")
+	if id != pinnedSource() {
+		return errors.New("请先安装官方 Claude Science " + scienceVersion)
 	}
 	return exec.Command("/usr/bin/open", app).Run()
 }

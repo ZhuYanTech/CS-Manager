@@ -17,7 +17,6 @@ type setupSteps struct {
 	ready           func(context.Context) bool
 	list            func(context.Context) ([]string, error)
 	init, deploy    func(context.Context, string) error
-	launch          func(string) error
 }
 
 func (ops setupSteps) run(ctx context.Context, stage, distro string, progress func(string)) (string, error) {
@@ -66,16 +65,12 @@ func (ops setupSteps) run(ctx context.Context, stage, distro string, progress fu
 			return "", e
 		}
 	}
-	progress("正在检查依赖并部署官方 Claude Science，完成后将打开浏览器…")
+	progress("正在检查依赖并部署官方 Claude Science…")
 	if err := ops.deploy(ctx, distro); err != nil {
 		return "", err
 	}
 	if err := ops.save(""); err != nil {
 		return "", err
 	}
-	progress("安装已核验，正在启动 CS…")
-	if err := ops.launch(distro); err != nil {
-		return "", fmt.Errorf("CS 已安装；启动失败，可在界面重试：%w", err)
-	}
-	return "已打开 CS。请在浏览器中完成官方登录，然后选择项目开始使用。", nil
+	return installSucceeded, nil
 }

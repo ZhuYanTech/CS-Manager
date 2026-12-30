@@ -17,7 +17,7 @@ func TestSetupRebootAndResume(t *testing.T) {
 		calls = append(calls, "ubuntu")
 		distros = []string{defaultDistro}
 		return nil
-	}, init: func(context.Context, string) error { calls = append(calls, "user"); return nil }, deploy: func(context.Context, string) error { calls = append(calls, "deploy"); return nil }, launch: func(string) error { calls = append(calls, "launch"); return nil }}
+	}, init: func(context.Context, string) error { calls = append(calls, "user"); return nil }, deploy: func(context.Context, string) error { calls = append(calls, "deploy"); return nil }}
 	ctx := context.Background()
 	progress := func(string) {}
 	msg, err := ops.run(ctx, "enable", "", progress)
@@ -28,7 +28,7 @@ func TestSetupRebootAndResume(t *testing.T) {
 		t.Fatal("unexpected resume decision")
 	}
 	_, err = ops.run(ctx, "distro", marker, progress)
-	if err != nil || marker != "" || !reflect.DeepEqual(calls, []string{"enable", "ubuntu", "user", "deploy", "launch"}) {
+	if err != nil || marker != "" || !reflect.DeepEqual(calls, []string{"enable", "ubuntu", "user", "deploy"}) {
 		t.Fatal(calls, marker, err)
 	}
 	ops.enable = func(context.Context) error { return errors.New("UAC denied") }
@@ -39,12 +39,12 @@ func TestSetupRebootAndResume(t *testing.T) {
 }
 
 func TestWSLOnboardingActions(t *testing.T) {
-	for _, tc := range []struct{ stage, label string }{{"enable", "启用 WSL2 并部署 CS"}, {"distro", "安装 Ubuntu 并部署 CS"}, {"available", "部署官方 CS"}} {
-		w := window{ready: true, state: updateState{WSLStage: tc.stage}}
-		screen := ui.NewTester(w.wslView, 700, 720)
-		button, ok := screen.AccessByRole(ui.RoleButton, tc.label)
+	for _, stage := range []string{"enable", "distro", "available"} {
+		w := window{ready: true, state: updateState{WSLStage: stage}}
+		screen := ui.NewTester(func(c *ui.Context) { w.installView(c) }, 700, 720)
+		button, ok := screen.AccessByRole(ui.RoleButton, "一键安装")
 		if !ok || button.Disabled {
-			t.Fatalf("missing setup action for %s", tc.stage)
+			t.Fatalf("missing setup action for %s", stage)
 		}
 	}
 	running := true

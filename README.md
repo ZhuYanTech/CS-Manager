@@ -1,12 +1,12 @@
 # CS Manager
 
-检测、安装和启动 Claude Science 独立版。可以使用官方账号进入原生模式，也可以在自定义模式下用已有的 ChatGPT 订阅打开 Projects。
+检测、安装和启动 Claude Science 最后一个独立版 **0.1.76**。可以使用官方账号进入原生模式，也可以在自定义模式下用已有的 ChatGPT 订阅打开 Projects。
 
 [安装和更新](#安装和更新-cs-manager) · [接入 ChatGPT](#使用-chatgpt-订阅) · [模型配置与排错](docs/local-workspace.md) · [下载独立版](https://github.com/ZhuYanTech/CS-Manager/releases/latest)
 
 ## 平台与模式
 
-**原生模式**沿用 Claude Science 官方登录和授权。[Claude Science 已迁入 Claude](https://claude.com/docs/claude-science/overview)，保留独立版安装包不会延长账号访问期限。Mac 用户可从齿轮 →「安装管理」→「打开 Claude」进入新版。
+**原生模式**沿用 Claude Science 官方登录和授权。[Claude Science 已迁入 Claude](https://claude.com/docs/claude-science/overview)，保留独立版安装包不会延长账号访问期限。原生模式首页底部的「启动 Claude」可打开新版入口。
 
 **自定义模式**需要校验通过的官方 Claude Science 0.1.76。使用所选模型服务，无需登录 Claude。项目和历史记录与原生模式分开保存，模型用量和权限由所选服务决定。
 
@@ -20,7 +20,7 @@
 
 ## 安装和更新 CS Manager
 
-安装与主机架构匹配的 Node.js 20 或更高版本。在 Windows 上请打开 **Windows PowerShell** 执行命令。npm 包包含管理器和启动器，首次运行时可从首页单独安装 Claude Science。
+安装与主机架构匹配的 Node.js 20 或更高版本。在 Windows 上请打开 **Windows PowerShell** 执行命令。npm 包约 350 MB，包含三平台管理器、启动器和 Claude Science 0.1.76 的原始安装文件分片。
 
 ```sh
 npm install --global --ignore-scripts @zhuyan-tech/cs-manager
@@ -28,9 +28,15 @@ cs-manager --version
 cs-manager
 ```
 
-### 已通过 npm 安装
+首次启动会检测本机的 Claude Science。未安装时点「一键安装」，检测到可升级的旧版时点「一键更新」。确认后可查看进度，校验成功后自动进入首页。详见[安装与启动 Claude Science](#安装与启动-claude-science)。
 
-在「管理器更新」中点击「通过 npm 更新」。Mac 的入口在右上角齿轮中，Windows 和 Linux 的入口在侧栏。更新后从菜单栏或托盘完全退出，再运行 `cs-manager`。
+### 更新 CS Manager
+
+窗口标题显示正在运行的管理器版本。三端都从右上角齿轮进入「系统配置」，在「模型配置」下方找到「系统更新」。**自动检查更新默认开启**，每次启动时查询 npm 的 `latest`，首页短暂显示检查状态。关闭后不再自动检查或显示启动提示，仍可点「检查更新」。
+
+发现新版时会弹窗。等任务结束、保存工作并停止自定义后台后，点「更新并重启」。管理器会更新全局 npm 包，核对包版本和新启动器实际运行的版本，再自动重启。如果新版已安装，直接点「立即重启」。
+
+macOS 和 Windows 的新版启动后会清理可识别的旧版 npm 启动缓存。Linux 直接运行全局包内的程序。独立下载的管理器、Claude Science 和项目数据均保留。若仍从旧快捷方式打开，请退出旧实例，运行 `cs-manager` 并核对窗口标题。
 
 也可以等任务结束、停止自定义后台并退出管理器后，在终端更新。
 
@@ -51,7 +57,7 @@ cs-manager
 
 ```sh
 npm uninstall --global --ignore-scripts @cretu/cs-manager
-npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.5.6.tgz
+npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.6.0.tgz
 cs-manager --version
 ```
 
@@ -60,8 +66,8 @@ cs-manager --version
 ## 使用 ChatGPT 订阅
 
 1. **确认主机登录**。如果主机上的官方 Codex 已能识别 ChatGPT 账号，直接使用即可。仅在浏览器登录 ChatGPT 或只配置 API Key 无法提供订阅登录。管理器使用当前用户的默认 Codex 目录。
-2. **选择模型**。从齿轮或侧栏进入「模型配置」→「ChatGPT」，点击「测试连接」。选好模型和推理强度后，点「设为首选」。
-3. **打开项目**。确认已[安装 Claude Science](#安装与启动-claude-science)。Mac 在首页选择「自定义模式」后启动应用或网页端。Windows 和 Linux 点「启动自定义模式」。Windows 需要先选好 WSL2 发行版。
+2. **配置订阅**。在首页切到「自定义模式」，管理器会检查已配置的模型。若显示「暂无可用模型」，点「前往设置」或右上角齿轮，在「模型配置」→「ChatGPT」点「测试连接」。选好模型和推理强度后，点「设为首选」。
+3. **打开项目**。返回首页，从按来源分组的下拉列表选择首选模型。Mac 可启动 APP 或网页端。Windows 和 Linux 点「启动自定义模式」。Windows 需要先选好 WSL2 发行版。
 4. **切换配置**。保持管理器运行。「重新打开」沿用当前后台。要更换首选模型或发行版，请等任务结束后停止自定义后台，再按新配置启动。
 
 **Windows 无需在 WSL2 中安装或登录 Codex。** 订阅请求由 Windows 主机上的 Codex 处理。管理器通过进程管道与 WSL2 通信，不复制 ChatGPT 凭据，也不在主机额外开放模型端口。Linux 直接使用运行管理器的桌面用户的 Codex。
@@ -78,43 +84,60 @@ API Key 和网关密钥仅保留在管理器内存中。退出后需重新填写
 
 ## 安装与启动 Claude Science
 
+两种模式都使用 **0.1.76，构建 `806773b6`**。安装检测在本机完成，不依赖官方更新清单。升级前请保存工作，退出旧应用并停止后台。确认后只更新程序，保留项目。遇到无法验证或更高版本的安装时，请先检查现有文件，管理器不会自动降级。
+
+npm 启动器按平台读取 [原包分片](npm/assets/runtime)，合并后校验文件大小和 SHA-256。Windows 和 Linux 共用 Linux x64 原包。使用 GitHub Release 的单独程序时，请另备[官方原包](docs/local-workspace.md#原包校验与离线安装)或联网从官方固定地址获取。离线安装仅覆盖 Claude Science 本身，系统依赖、登录和远程模型可能仍需联网。
+
 ### macOS
 
-未检测到独立版时，在首页点「一键安装」。也可从齿轮 →「安装管理」切换版本，或点「选择应用…」指定位置。管理器检查下载信息和签名，在安装目录旁的 `.cs-manager-backups` 保留应用备份。恢复应用不回滚项目数据库。离线安装需要官方 arm64 原始 ZIP，见[原包校验与离线安装](docs/local-workspace.md#原包校验与离线安装)。
+管理器优先使用已通过签名和指纹校验的 0.1.76。升级旧版官方应用时，会在安装目录旁的 `.cs-manager-backups` 保留应用备份。安装后在首页选择「原生模式」或「自定义模式」，再启动 APP 或网页端。
 
 ### Linux 与 Windows
 
-- **Windows** 在支持 `wsl --install` 的主机上点「启用 WSL2 并部署 CS」。若需重启，重新打开管理器即可继续。可选已有的 Ubuntu 或 Debian，或安装 Ubuntu 24.04。首次启动发行版时，请创建普通用户。扫描版本可能唤醒已停止的发行版。
-- **Linux** 在桌面会话中以普通用户点「安装官方 CS」。管理器检查官方清单和 SHA-256，默认安装到 `~/.local/share/cs-manager/bin`，也支持 `XDG_DATA_HOME`。Ubuntu 和 Debian 可按提示安装 bubblewrap ≥ 0.8 和 socat。其他发行版请用系统包管理器安装。桌面界面需要 GTK 3，打开项目需要默认浏览器。
-- **官方登录** Windows 点「在浏览器中打开 CS」，Linux 点「打开浏览器工作区」。关闭浏览器后后台可能继续运行，结束任务后可点「停止 CS 后台」。这与自定义模式的「停止自定义后台」分别控制两个服务。
+- **Windows** 在主机上确认安装，按提示启用 WSL2，选择已有的 Ubuntu 或 Debian，或安装 Ubuntu 24.04。若需重启，重新打开管理器即可继续。首次启动发行版时请创建普通用户。管理器将已校验的程序传入所选发行版，在 Linux 用户的 `~/.local/share/cs-manager/bin` 中安装。扫描版本可能唤醒已停止的发行版。
+- **Linux** 在桌面会话中以普通用户确认安装。程序默认安装到 `~/.local/share/cs-manager/bin`，也支持 `XDG_DATA_HOME`。Ubuntu 和 Debian 可按提示安装 bubblewrap ≥ 0.8 和 socat。其他发行版请用系统包管理器安装。桌面界面需要 GTK 3，打开项目需要默认浏览器。
+- **官方登录** 在首页选择「原生模式」后打开浏览器。关闭浏览器后后台可能继续运行，结束任务后可点「停止 CS 后台」。这与自定义模式的「停止自定义后台」分别控制两个服务。
 
 ### 常用命令
 
 | 命令 | 用途 |
 | --- | --- |
 | `cs-manager check-update` | 检查 Claude Science 安装和版本 |
-| `cs-manager install` | 在 Mac 或 Linux 上安装或更新官方独立版 |
+| `cs-manager install` | 安装或更新至官方独立版 0.1.76，Windows 使用 WSL2 |
 | `cs-manager launch` | 启动原生模式，Windows 可用 `cs-manager launch "Ubuntu-24.04"` 选择发行版 |
 | `cs-manager launch-local` | 打开原生网页端 |
 | `cs-manager start` / `cs-manager stop` | 在 Mac 或 Linux 上启动或停止官方后台，适用于无桌面的 Linux |
 
 ## 构建与验证
 
-在 Apple Silicon Mac 上使用 `go.mod` 指定的 Go 版本和 Node.js。只构建 Mac 应用可运行 `make build`。单独构建 Windows 版请用 `make windows`，它会先编译并嵌入 WSL2 组件。另见 [PowerShell 构建步骤](resources/wsl/README.md)。
+在 Apple Silicon Mac 上使用 `go.mod` 指定的 Go 版本、Node.js 和 jq。只构建 Mac 应用可运行 `make build`。单独构建 Windows 版请用 `make windows`，它会先编译并嵌入 WSL2 组件。另见 [PowerShell 构建步骤](resources/wsl/README.md)。
 
 ```sh
 make test
 make package
-node --test npm/test/*.test.js
-cd npm && npm pack
+(cd npm && npm pack --pack-destination ../dist)
+CS_MANAGER_TARBALL="$PWD/dist/zhuyan-tech-cs-manager-$(cat VERSION).tgz" node --test npm/test/*.test.js
 ```
 
 Mac 应用位于 `dist/CS Manager.app`，各平台分发文件位于 `npm/assets/`。打包前会检查版本号、目标架构和 Windows 包内的 WSL2 组件。[本机复测](docs/local-workspace.md#在本机复测)涵盖只读目录检测、Linux 与 WSL2 转发测试、Mac 安装及项目回归。
 
 ## 发布与更新
 
-分支推送和拉取请求触发 [CI](.github/workflows/ci.yml)。发布时将 `VERSION` 和 `npm/package.json` 更新为同一版本，并在 `docs/releases/` 中按版本号添加说明。推送匹配的 `v<版本号>` 标签后，[Release](.github/workflows/release.yml) 会重新运行 CI。
+`main` 推送和拉取请求触发[三平台检查](.github/workflows/ci.yml)。仅改 Markdown 时跳过，同一分支或拉取请求只保留最新检查。日常检查不打正式包。
 
-- macOS 构建三平台产物并打包。Windows 与 Linux 运行原生测试，离线安装同一份 npm 包并核对版本。Linux 还会在官方 0.1.76 上验证模拟模型目录和转发程序。
-- CI 通过后，工作流用 npm 受信发布者和 OIDC 发布 `@zhuyan-tech/cs-manager`。并行的 GitHub Release 任务附上同一份 npm 包、三平台程序及 `SHA256SUMS`。
-- 若 GitHub Release 已就绪而 npm 尚无对应版本，可从 `main` 手动运行 Release 工作流，提供标签及从受信构建独立取得的 npm 包 SHA-256。工作流核对文件、包名、版本和仓库后补发原包，保留原标签。
+Linux 任务直接从仓库的 `npm/assets/runtime/linux-x64/*.part` 合并原包，校验 SHA-256 后测试自定义模式和 WSL2 转发程序。测试样本无需缓存或联网下载，缺少样本或跳过核心用例会使检查失败。仅每周二、五的定时任务额外从官方固定地址安装 0.1.76，验证下载及后台启停。
+
+### 发布新版本
+
+1. 同步更新 `VERSION` 和 `npm/package.json`，在 `docs/releases/<版本号>.md` 添加说明，合入 `main`。由仓库管理员给该提交推送 `vX.Y.Z` 标签。
+2. [Release](.github/workflows/release.yml) 按队列逐个发布。校验标签、提交来源和版本后，macOS 构建三平台程序并打一次包。三端离线安装同一份 `.tgz`，核对启动器和版本。
+3. 从该包提取独立下载文件，在 GitHub Release 草稿中核对全部文件与 `SHA256SUMS` 后公开。npm 受信发布者通过 OIDC 将同一份 `@zhuyan-tech/cs-manager` 发布到 `next`。
+4. 独立只读任务从公共 npm 注册表下载，核对 SHA-256、npm 完整性和隔离安装后的版本。注册表同步期间最多等待约 15 分钟。验证通过后，工作流通过 OIDC 将 `latest` 指向已验证的版本，管理器随后可检测到更新。
+
+本仓库已开启两阶段发布（`NPM_TWO_PHASE=true`）。npm 的 `release.yml` [受信发布者](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing) 需同时允许 `npm publish` 和 `npm dist-tag`。迁移仓库时请保留上述设置，未设置变量的工作流会直接发布到 `latest`。
+
+### 发布失败时
+
+优先在原运行中选择 **Re-run failed jobs**。同一次运行重试会复用已上传的安装包，保留期为 30 天。工作流补传缺失的文件，跳过摘要相同的版本。摘要冲突或版本回退时会停止，请核对原构建记录。
+
+若 GitHub Release 已公开，可从 `main` 手动运行 Release，提供标签和从受信构建独立取得的 `.tgz` SHA-256。此路径校验并使用原包，按需补发、验证或完成 `latest` 切换，无需重新打标签。

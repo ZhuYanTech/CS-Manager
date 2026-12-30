@@ -77,7 +77,7 @@ func (w *window) persist(next []modelPrefs) {
 func (w *window) modelView(c *ui.Context) {
 	m, task := &w.library, &w.modelTask
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		heading(c, modelsPage)
+		ui.Text(c, modelsPage).Role(ui.RoleHeading).FontSize(16).Bold().Grow(1)
 		tabs := []string{"模型库", "Magpie"}
 		if w.subscription != nil {
 			tabs = append(tabs, "ChatGPT")
@@ -116,14 +116,26 @@ func (w *window) modelView(c *ui.Context) {
 	}
 	ui.Text(c, "API Key 仅保留到退出管理器。绿点表示模型目录可用。").FillWidth().TextColor(c.Theme().TextMuted)
 	task.feedback(c)
+	// The settings page scrolls as a whole, but a large library must still
+	// leave the update controls reachable without traversing every model.
+	var listHeight float32
+	for _, p := range m.items {
+		listHeight += 55
+		if p.Protocol != chatGPTProtocol {
+			listHeight += 19
+		}
+		if listHeight >= 218 {
+			break
+		}
+	}
 	ui.List(c.Key("saved-models"), &w.modelList, len(m.items), func(i int) {
 		p := m.items[i]
 		ui.Column(c.Key(p)).FillWidth().Children(func() {
 			if i != 0 {
 				ui.Divider(c)
 			}
-			ui.Row(c).FillWidth().Gap(12).Padding(14, 6, 14, 0).Children(func() {
-				ui.Column(c).Grow(1).Gap(5).Children(func() {
+			ui.Row(c).FillWidth().Gap(10).Padding(8, 2, 8, 0).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
 						if i == 0 {
 							ui.Text(c, "首选").TextColor(c.Theme().Accent.Mix(c.Theme().Text, .18)).Bold()
@@ -131,7 +143,7 @@ func (w *window) modelView(c *ui.Context) {
 						if w.checkLatency(p) > 0 {
 							connectionDot(c)
 						}
-						ui.Text(c, p.title()).FontSize(16).Bold().SingleLine().Grow(1).Tooltip(p.Model)
+						ui.Text(c, p.title()).FontSize(15).Bold().SingleLine().Grow(1).MinWidth(0).Tooltip(p.Model)
 					})
 					if p.Protocol == chatGPTProtocol {
 						detail := "ChatGPT 订阅"
@@ -195,7 +207,7 @@ func (w *window) modelView(c *ui.Context) {
 				}).Label(p.Model + " 的操作")
 			})
 		})
-	}).Grow(1).FillWidth().Label("已保存的模型")
+	}).Height(min(listHeight, 218)).FillWidth().Label("已保存的模型")
 	w.ask(c, "remove-subscription", "移除订阅模型？", "仅移除本机模型偏好，ChatGPT 登录和订阅保持不变。", "确认移除", func() {
 		w.persist(withoutSource(m.items, chatGPTProtocol))
 	})
@@ -217,8 +229,8 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 	if e.index >= 0 {
 		label = "编辑 API"
 	}
-	ui.Column(c.Key("model-form")).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, label).FontSize(17).Bold()
+	ui.Column(c.Key("model-form")).FillWidth().Gap(7).Children(func() {
+		ui.Text(c, label).FontSize(14).Bold()
 		row := func(name string, fields func()) {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
 				ui.Text(c, name).Width(78)
@@ -226,16 +238,16 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 			})
 		}
 		row("配置名称", func() {
-			ui.TextInput(c.Key("provider-name"), &e.Name).Label("配置名称").Grow(1).Placeholder("选填，默认显示模型 ID").Disabled(busy)
+			ui.TextInput(c.Key("provider-name"), &e.Name).Label("配置名称").Grow(1).MinWidth(0).Placeholder("选填，默认显示模型 ID").Disabled(busy)
 		})
 		row("API 类型", func() {
-			if ui.Select(c.Key("protocol"), &e.Protocol, []string{localmodel.OpenAI, localmodel.Responses, localmodel.Anthropic}).Label("API 类型").Grow(1).Disabled(busy).Changed() {
+			if ui.Select(c.Key("protocol"), &e.Protocol, []string{localmodel.OpenAI, localmodel.Responses, localmodel.Anthropic}).Label("API 类型").Grow(1).MinWidth(0).Disabled(busy).Changed() {
 				e.key.clear()
 				e.ids, e.elapsed, *task = nil, 0, activity{}
 			}
 		})
 		row("Base URL", func() {
-			if ui.TextInput(c.Key("endpoint"), &e.Base).Label("Base URL").Placeholder("https://api.example.com/v1").Grow(1).Disabled(busy).Changed() {
+			if ui.TextInput(c.Key("endpoint"), &e.Base).Label("Base URL").Placeholder("https://api.example.com/v1").Grow(1).MinWidth(0).Disabled(busy).Changed() {
 				e.key.clear()
 				e.ids, e.elapsed, *task = nil, 0, activity{}
 			}
@@ -260,7 +272,7 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 		} else if len(e.ids) != 0 {
 			connectionStatus(c, e.elapsed, fmt.Sprintf("已获取 %d 个模型", len(e.ids)))
 		} else {
-			ui.Text(c, "填写接口基础地址，支持 HTTPS 或本机 HTTP。API Key 仅在本次运行中使用。").FillWidth().TextColor(c.Theme().TextMuted)
+			ui.Text(c, "支持 HTTPS 或本机 HTTP，API Key 仅在本次运行中使用。").FillWidth().TextColor(c.Theme().TextMuted)
 		}
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -295,7 +307,7 @@ func (w *window) modelForm(c *ui.Context, e *modelEditor) {
 func (e *modelEditor) modelField(c *ui.Context, busy bool) bool {
 	t := c.Theme()
 	cb := ui.ComboboxBase(c.Key("model-id"), &e.Model)
-	in := cb.Input.Label("模型 ID").AutoComplete(ui.AutoCompleteList).Placeholder("手动输入或从目录选择").Grow(1).Disabled(busy)
+	in := cb.Input.Label("模型 ID").AutoComplete(ui.AutoCompleteList).Placeholder("手动输入或从目录选择").Grow(1).MinWidth(0).Disabled(busy)
 	in.Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
 	if in.Focused() {
 		in.BorderColor(t.Accent)

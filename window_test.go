@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,11 +97,7 @@ func TestNavigationAndModelLibrary(t *testing.T) {
 			t.Fatal(w.modelTask)
 		}
 	}
-	if runtime.GOOS == "darwin" {
-		clickControl(t, s, ui.RoleButton, "设置")
-	} else if err := s.Click(modelsPage); err != nil {
-		t.Fatal(err)
-	}
+	clickControl(t, s, ui.RoleButton, "设置")
 	assertNoChat(t, s)
 	if w.page != modelsPage || !s.HasText("获取模型") || s.HasText("正在检查版本…") {
 		t.Fatal(s.Texts())
@@ -111,11 +106,11 @@ func TestNavigationAndModelLibrary(t *testing.T) {
 	s.Type("http://localhost:3425/v1")
 	clickControl(t, s, ui.RoleComboBox, "模型 ID")
 	s.Type("demo")
-	if err := s.Click(aboutPage); err != nil || !s.HasText("检查管理器更新") {
-		t.Fatal(err, s.Texts())
+	if !s.HasText(aboutPage) {
+		t.Fatal(s.Texts())
 	}
-	if err := s.Click(modelsPage); err != nil || w.library.edit.Model != "demo" {
-		t.Fatal("draft lost", err, s.Texts())
+	if w.library.edit.Model != "demo" {
+		t.Fatal("draft lost", s.Texts())
 	}
 	clickControl(t, s, ui.RoleButton, "保存模型")
 	finish()
@@ -260,10 +255,11 @@ func TestTrayIconAndActions(t *testing.T) {
 	if w.page != modelsPage || w.managerTask.busy() || shown != 2 {
 		t.Fatal("lost pending confirmation")
 	}
-	w.state.Installed.Official = true
+	// A matching version without a verified path and exact build must not enable launch.
+	w.state.Installed = appIdentity{Official: true, Version: scienceVersion}
 	w.library.items = []modelPrefs{{Model: "demo"}}
 	menu = w.trayMenu(show)
-	if menu.ItemByID("desk") != nil || menu.ItemByID("copy") == nil || (runtime.GOOS == "darwin" && menu.ItemByID("launch") == nil) {
+	if menu.ItemByID("desk") != nil || menu.ItemByID("copy") == nil || menu.ItemByID("launch") != nil {
 		t.Fatal("missing contextual command")
 	}
 }

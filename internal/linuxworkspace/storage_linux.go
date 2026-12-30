@@ -171,7 +171,7 @@ func original(source string) ([]byte, error) {
 		if err != nil || !filepath.IsAbs(user) {
 			return nil, errStorage
 		}
-		for _, path := range []string{filepath.Join(user, ".local/bin/claude-science"), filepath.Join(user, ".local/share/cs-manager/bin/claude-science"), "/usr/local/bin/claude-science", "/usr/bin/claude-science", "/opt/Claude Science/claude-science"} {
+		for _, path := range []string{filepath.Join(user, ".local/share/cs-manager/bin/claude-science"), filepath.Join(user, ".local/bin/claude-science"), "/usr/local/bin/claude-science", "/usr/bin/claude-science", "/opt/Claude Science/claude-science"} {
 			if st, e := os.Stat(path); e == nil && st.Mode().IsRegular() {
 				source = path
 				break

@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	modelA       = "test-local-model"
-	modelB       = "test-local-model-alt"
-	catalogRoute = "GET /v1/models?limit=100"
+	modelA        = "test-local-model"
+	modelB        = "test-local-model-alt"
+	catalogRoute  = "GET /v1/models?limit=100"
+	providerRoute = "GET /v1/models"
 )
 
 // Retain only the known catalog route and authentication mode.
@@ -82,7 +83,7 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := r.Method + " " + r.RequestURI
 	mode := p.authMode(r.Header)
 	switch route {
-	case catalogRoute:
+	case catalogRoute, providerRoute:
 		n := p.record(requestRecord{route: route, auth: mode})
 		if mode == "invalid" || (mode == "anonymous" && p.secret != "" && n != 1) {
 			w.WriteHeader(http.StatusUnauthorized)

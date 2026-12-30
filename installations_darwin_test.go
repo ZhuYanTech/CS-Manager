@@ -103,23 +103,17 @@ func TestMissingInstallAndUpgradePrompt(t *testing.T) {
 	if a, ok := screen.AccessByRole(ui.RoleButton, "一键安装"); !ok || a.Disabled {
 		t.Fatal("missing install action")
 	}
-	if err := screen.Click("设置"); err != nil {
-		t.Fatal(err)
-	}
-	if err := screen.Click(versionsPage); err != nil {
-		t.Fatal(err)
-	}
 	w.state = updateState{Installed: appIdentity{Official: true, Version: "0.1.75"}, DetectedPath: "/Applications/CS.app"}
 	w.state.setLatestMacRelease("0.1.76")
 	screen.Frame()
-	if err := screen.Click("升级安装"); err != nil || w.confirm != "install" {
+	if err := screen.Click("一键更新"); err != nil || w.confirm != "install" {
 		t.Fatal("missing explicit upgrade confirmation")
 	}
 	screen.Key(0, ui.KeyEscape)
 	w.state.Installed = pinnedSource()
 	w.state.setLatestMacRelease("0.1.76")
 	screen.Frame()
-	if screen.HasText("升级安装") || !screen.HasText("已是最新") {
+	if screen.HasText("一键更新") || !screen.HasText("启动 APP") {
 		t.Fatal("unexpected upgrade at current version")
 	}
 }

@@ -35,7 +35,6 @@ type macLauncher struct {
 	extraApps      []string
 	feedPending    bool
 	feedErr        error
-	feedGeneration uint64
 	otherRunning   string
 	probing        bool
 	generation     uint64
@@ -129,6 +128,14 @@ func scanMac(ctx context.Context, preferred string, extra []string) (macScan, er
 			result.path = preferred
 		}
 	}
+	// An existing verified final build takes precedence over an old active
+	// version or a stale saved choice. Never downgrade another installation.
+	if index := slices.IndexFunc(result.builds, func(b macBuild) bool { return b.id == pinnedSource() }); index >= 0 {
+		if selected := buildIndex(result.builds, result.path); selected < 0 || result.builds[selected].id != pinnedSource() {
+			result.path = result.builds[index].path
+		}
+		preferred = result.path
+	}
 	if len(result.builds) > 1 {
 		if list, e := macProcessList(); e == nil {
 			if preferred == "" {
@@ -144,6 +151,7 @@ func scanMac(ctx context.Context, preferred string, extra []string) (macScan, er
 	} else {
 		result.state, err = checkMacInstallation(ctx, result.path)
 	}
+	result.state.setLatestMacRelease(scienceVersion)
 	return result, err
 }
 func (w *window) applyScan(scan macScan) {
@@ -157,43 +165,20 @@ func (w *window) applyScan(scan macScan) {
 }
 func (w *window) scanInstallations(preferred string) {
 	extra := slices.Clone(w.extraApps)
-	switching := preferred != w.path
 	w.job(&w.homeTask, reading, "正在检测已安装的 Claude Science…", func() (func(), error) {
 		scan, err := scanMac(context.Background(), preferred, extra)
 		return func() {
-			latest := w.state.Latest
 			if scan.path != "" {
 				w.applyScan(scan)
 			}
-			// Selecting another build compares against the same feed. A
-			// manual "检查版本" still fetches a new release snapshot.
-			if switching && latest != "" {
-				w.state.setLatestMacRelease(latest)
-			} else {
-				w.checkLatestOnOpen()
-			}
+			w.checkLatestOnOpen()
 			w.probeLauncher()
 		}, err
 	})
 }
 func (w *window) checkLatestOnOpen() {
-	w.feedGeneration++
-	seq := w.feedGeneration
-	w.feedPending, w.feedErr = true, nil
-	win := w.win
-	go func() {
-		r, err := latestRelease(context.Background())
-		win.Update(func() {
-			if seq != w.feedGeneration {
-				return
-			}
-			w.feedPending, w.feedErr = false, err
-			if err == nil {
-				w.feedArchived = r.fromArchive
-				w.state.setLatestMacRelease(r.Version)
-			}
-		})
-	}()
+	w.feedPending, w.feedErr = false, nil
+	w.state.setLatestMacRelease(scienceVersion)
 }
 
 func (w *window) changeMacInstall(action string) {
@@ -260,12 +245,11 @@ func (w *window) buildBlock() string {
 	if !w.state.Installed.Official {
 		return "请选择通过官方签名校验的应用"
 	}
-	if w.workspaceMode == localWorkspaceMode {
-		if w.state.Installed != pinnedSource() {
-			return fmt.Sprintf("自定义模式需要官方 %s，请切换版本", pinnedVersion)
-		}
-	} else if w.otherRunning != "" {
-		return "其他版本正在运行，请切换到该版本或先退出"
+	if w.state.Installed != pinnedSource() {
+		return "请先安装官方 Claude Science " + scienceVersion
+	}
+	if w.workspaceMode != localWorkspaceMode && w.otherRunning != "" {
+		return "其他版本正在运行，请先退出后再启动 " + scienceVersion
 	}
 	return ""
 }

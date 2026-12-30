@@ -108,3 +108,12 @@ func (s source) fetch(ctx context.Context, r Release, f *os.File) error {
 	}
 	return f.Chmod(0700)
 }
+
+// OpenArchive never resolves the moving "latest" pointer. Its caller verifies
+// length and checksum before making the staged file executable.
+func OpenArchive(ctx context.Context, build string) (io.ReadCloser, error) {
+	if !buildID.MatchString(build) {
+		return nil, errors.New("无效发布记录")
+	}
+	return official.get(ctx, build+"/operon-linux-x64")
+}

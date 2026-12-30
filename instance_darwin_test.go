@@ -79,19 +79,12 @@ func TestMacHomeInstanceControls(t *testing.T) {
 		}
 	}
 	button("一键安装", false)
-	openSettingsPane(t, screen, versionsPage)
-	w.feedErr = errors.New("官方更新源返回 HTTP 503")
-	screen.Frame()
-	if !screen.HasText("最新版本待确认") || !screen.HasText("官方更新源返回 HTTP 503。点「检查版本」重试。") {
-		t.Fatal("failed release check should explain why and how to retry")
-	}
-	button("安装官方版", false)
-	backToLauncher(t, screen)
 	w.state.DetectedPath = "/Applications/Claude Science.app"
 	screen.Frame()
-	button("启动 APP", true)
-	w.state.Installed.Official = true
-	w.feedPending = true // The installation scan is independent of the release feed.
+	if _, ok := screen.Find("启动 APP"); ok {
+		t.Fatal("unknown installation offered launch")
+	}
+	w.state.Installed = pinnedSource()
 	screen.Frame()
 	button("启动 APP", false)
 	running := true
@@ -108,11 +101,11 @@ func TestMacHomeInstanceControls(t *testing.T) {
 	}
 	w.feedErr = nil
 	w.feedPending = false
-	openSettingsPane(t, screen, versionsPage)
+
 	w.state.Installed.Version = "0.1.77"
 	w.state.Latest = "0.1.76"
 	screen.Frame()
-	if !screen.HasText("本机版本较新") {
+	if screen.HasText("一键更新") || screen.HasText("启动 APP") {
 		t.Fatal("an installation ahead of the feed must not be labeled as the latest feed release")
 	}
 }

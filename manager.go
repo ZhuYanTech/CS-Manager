@@ -24,7 +24,7 @@ func npmCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		node, _ := exec.LookPath("node.exe")
 		npm := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-		return exec.CommandContext(ctx, node, append([]string{npm}, args...)...)
+		return managerCommand(ctx, node, append([]string{npm}, args...)...)
 	}
 	if runtime.GOOS != "darwin" {
 		return exec.CommandContext(ctx, "npm", args...)
@@ -91,7 +91,7 @@ func npmVersion(ctx context.Context) (string, error) {
 
 // A running app may be older than the global installation, particularly
 // after a successful update or when launching a standalone copy.
-func npmInstalledVersion(ctx context.Context) (string, error) {
+func npmPackageDir(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	b, err := npmCommand(ctx, "root", "--global").Output()
@@ -99,7 +99,18 @@ func npmInstalledVersion(ctx context.Context) (string, error) {
 	if err != nil || !filepath.IsAbs(root) {
 		return "", errors.New("无法确认 npm 全局安装目录，请检查 npm 配置。")
 	}
-	dir := filepath.Join(root, npmPackage)
+	return filepath.Join(root, npmPackage), nil
+}
+
+func npmInstalledVersion(ctx context.Context) (string, error) {
+	dir, err := npmPackageDir(ctx)
+	if err != nil {
+		return "", err
+	}
+	return npmPackageVersion(dir)
+}
+
+func npmPackageVersion(dir string) (string, error) {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -133,7 +144,7 @@ func upgradeManager(ctx context.Context, expected string) error {
 			return errors.New("全局包已是此版本或更高版本。请退出管理器，再通过 cs-manager 启动新版。")
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	if out, err := npmCommand(ctx, "install", "--global", "--ignore-scripts", npmRegistryArg, npmPackage+"@"+v).Output(); err != nil {
 		if failure := npmFailure(ctx, out, err); ctx.Err() != nil || errors.Is(failure, errNPMUnpublished) {
@@ -152,7 +163,7 @@ func installLatestMac(ctx context.Context, app string) error {
 	if err != nil {
 		return err
 	}
-	if !s.Available && s.Installed.Official {
+	if !s.Available && s.scienceReady() {
 		fmt.Println("已安装 Claude Science", s.Installed.Version)
 		return nil
 	}
@@ -172,6 +183,21 @@ func installLatestMac(ctx context.Context, app string) error {
 func cli(args []string) error {
 	ctx := context.Background()
 	p := installedPath()
+	if len(args) > 0 && (args[0] == "launch" || args[0] == "launch-local" || args[0] == "start") {
+		if runtime.GOOS == "windows" && len(args) == 2 {
+			p = args[1]
+		}
+		state, err := localInstallState(p)
+		if err != nil {
+			return err
+		}
+		if !state.scienceReady() || (runtime.GOOS == "windows" && p != "" && state.DetectedPath != p) {
+			return errors.New("仅支持 Claude Science " + scienceVersion + "，请先打开 CS Manager 确认安装或更新。")
+		}
+		if runtime.GOOS == "windows" {
+			p = state.DetectedPath
+		}
+	}
 	switch {
 	case len(args) == 1 && args[0] == "--version":
 		fmt.Println(strings.TrimSpace(buildVersion))
@@ -186,8 +212,11 @@ func cli(args []string) error {
 		return localInstanceAction(ctx, p, args[0])
 	case runtime.GOOS == "darwin" && len(args) == 1 && args[0] == "install":
 		return installLatestMac(ctx, p)
-	case runtime.GOOS == "linux" && len(args) == 1 && (args[0] == "install" || args[0] == "update"):
-		_, err := installOfficial(ctx, p, "")
+	case runtime.GOOS != "darwin" && len(args) == 1 && (args[0] == "install" || args[0] == "update"):
+		msg, err := installOfficial(ctx, p, "")
+		if runtime.GOOS == "windows" && msg != "" {
+			fmt.Println(msg)
+		}
 		return err
 	case len(args) == 2 && (args[0] == "install" || args[0] == "update"):
 		_, err := installOfficial(ctx, p, args[1])

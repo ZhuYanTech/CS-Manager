@@ -80,6 +80,35 @@ function cachedApp() {
   return app;
 }
 
+// Windows locks a running .exe. Run a verified per-version copy so npm can
+// replace its global package while this GUI is still on screen.
+function cachedWindows(source) {
+  const local = process.env.LOCALAPPDATA;
+  if (!local || !path.isAbsolute(local)) throw new Error('无法定位本机应用缓存目录。');
+  const cache = path.join(local, 'com.cretu.cs-manager.npm');
+  fs.mkdirSync(cache, { recursive: true });
+  if (!fs.lstatSync(cache).isDirectory()) throw new Error('管理器缓存目录不可用。');
+  const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const expected = digest(source);
+  const destination = path.join(cache, `${version}-${expected}`);
+  const file = path.basename(source);
+  if (!fs.existsSync(destination)) {
+    const stage = fs.mkdtempSync(path.join(cache, '.extract-'));
+    try {
+      fs.copyFileSync(source, path.join(stage, file));
+      try { fs.renameSync(stage, destination); }
+      catch (error) { if (!fs.existsSync(destination)) throw error; }
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
+  }
+  const bin = path.join(destination, file);
+  if (!fs.lstatSync(destination).isDirectory() || !fs.lstatSync(bin).isFile() || digest(bin) !== expected) {
+    throw new Error('管理器缓存校验失败。');
+  }
+  return bin;
+}
+
 const registry = '--registry=https://registry.npmjs.org';
 
 function versionParts(v) {
@@ -123,8 +152,14 @@ function update(npm, env) {
     console.log('当前已安装同版本或更高版本。');
     return;
   }
-  invoke(['install', '--global', '--ignore-scripts', registry, `${name}@${latest}`], 180000);
+  invoke(['install', '--global', '--ignore-scripts', registry, `${name}@${latest}`], 600000);
   if (readPackageVersion() !== latest) throw new Error('无法核对更新后的全局包版本。');
+  const probe = spawnSync(process.execPath, [__filename, '--version'], {
+    env, timeout: 45000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+  });
+  if (probe.status !== 0 || probe.stdout.trim() !== latest) {
+    throw new Error('新版启动器的运行版本校验失败，请检查 npm 安装。');
+  }
   console.log(`已安装 CS Manager ${latest}。请完全退出管理器，再通过 cs-manager 启动新版。`);
 }
 
@@ -136,7 +171,7 @@ function main() {
   const args = process.argv.slice(2);
   const npm = npmCommand();
   const global = isNpmGlobal(npm);
-  const env = { ...process.env };
+  const env = { ...process.env, CS_MANAGER_ASSETS: path.join(root, 'assets') };
   delete env.CS_MANAGER_NPM_MANAGED;
   if (global) env.CS_MANAGER_NPM_MANAGED = '1';
   if (args.length === 1 && ['update', 'self-update'].includes(args[0])) {
@@ -150,7 +185,7 @@ function main() {
       try { fs.accessSync(bin, fs.constants.X_OK); }
       catch { fs.chmodSync(bin, fs.statSync(bin).mode | 0o111); }
     }
-    return run(bin, args, env);
+    return run(target === 'win32-x64' ? cachedWindows(bin) : bin, args, env);
   }
   const app = cachedApp();
   const executable = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();

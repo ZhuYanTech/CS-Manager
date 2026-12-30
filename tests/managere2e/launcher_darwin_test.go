@@ -37,11 +37,19 @@ func (m *manager) customHome() {
 	})
 }
 
-func (m *manager) localSettings() {
+func (m *manager) editAPI() {
 	m.t.Helper()
 	m.press("settings")
-	m.pressLabel("本机服务")
-	m.field("workspace-endpoint")
+	if !m.nodes().checked("模型库") {
+		m.pressLabel("模型库")
+	}
+	m.until("library or open draft", func(nodes tree) bool {
+		return nodes.enabled("编辑模型").ID != "" || nodes.enabled("endpoint").ID != ""
+	})
+	if m.nodes().enabled("endpoint").ID == "" {
+		m.press("编辑模型")
+	}
+	m.field("endpoint")
 }
 
 func (m *manager) checkNoChat() {
@@ -67,8 +75,7 @@ func (m *manager) checkLauncher() {
 
 func (m *manager) customAPICatalog() {
 	m.t.Helper()
-	// Keep the API editor's unpaginated endpoint separate from the older
-	// workspace catalog, whose request sequence is checked below.
+	// A single-entry provider must fill in the ID without typing or sending a message.
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) != 1 || r.Method != "GET" || r.RequestURI != "/v1/models" ||
@@ -97,7 +104,7 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 	})
 	bounds := m.window("content").Bounds
 	if compact {
-		m.require(bounds.Width == 690 && bounds.Height == 480, "unexpected minimum window size")
+		m.require(bounds.Width == 620 && bounds.Height == 444, "unexpected minimum window size")
 	}
 	m.checkLauncher()
 	if inspect {
@@ -114,13 +121,20 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 	m.until("mode switch", func(nodes tree) bool { return nodes.checked("自定义模式") })
 	m.checkLauncher()
 	m.capture(m.main, "manager-custom")
-	m.press("settings")
+	if inspect {
+		m.press("configure-models")
+	} else {
+		m.press("settings")
+	}
 	m.until("settings open on model configuration", func(nodes tree) bool {
 		return nodes.label("返回首页").ID != "" && nodes.label("模型配置").ID != "" && nodes.label("ChatGPT").ID != ""
 	})
 	nodes := m.nodes()
-	for _, label := range []string{"本机服务", "安装管理", "管理器更新", "模型库", "Magpie"} {
+	for _, label := range []string{"系统配置", "模型库", "Magpie", "系统更新", "自动检查更新", "检查更新"} {
 		m.require(nodes.label(label).ID != "", "missing settings entry: "+label)
+	}
+	for _, label := range []string{"本机服务", "安装管理", "管理器更新"} {
+		m.require(nodes.label(label).ID == "", "obsolete settings entry: "+label)
 	}
 	// The read-only account fixture can finish before or after settings open.
 	if !nodes.checked("ChatGPT") {
@@ -142,33 +156,23 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 	m.capture(m.main, "manager-magpie")
 	m.pressLabel("模型库")
 	m.customAPICatalog()
-	m.pressLabel("安装管理")
-	m.field("workspace-source")
-	m.field("check")
-	m.until("release check", func(nodes tree) bool { return !nodes.mentions("正在检查更新…") })
-	if !inspect {
-		m.require(m.nodes().enabled("install").ID != "", "missing install action in installation settings")
+	// Use the same editor for a saved provider with several models.
+	m.act(m.field("endpoint"), "setValue", m.provider.URL+"/v1")
+	m.act(m.field("model-id"), "setValue", modelA)
+	if m.provider.secret == "" {
+		m.chooseAnthropic()
 	}
-	m.capture(m.main, "manager-installation")
-	m.pressLabel("本机服务")
-	endpoint := m.field("workspace-endpoint")
-	m.checkNoChat()
-	m.capture(m.main, "manager-local-setup")
-	m.act(endpoint, "setValue", m.provider.URL)
-	m.press("workspace-catalog")
-	m.require(m.field("workspace-model").Value == modelA, "wrong default model")
-	m.require(m.nodes().reportsLatency(), "missing local service latency")
+	m.fetchCatalog()
+	m.require(m.field("model-id").Value == modelA, "wrong default model")
 	m.capture(m.main, "manager-models")
-	m.require(slices.Equal(m.provider.records(), []requestRecord{{catalogRoute, "anonymous"}}), "catalog discovery sent an unexpected request")
-	m.customHome()
-	m.checkLauncher()
-	if !inspect {
-		// Configuring a model cannot substitute a different app for Science.
-		nodes := m.nodes()
-		m.require(nodes.enabled("install").ID != "" && nodes.enabled("workspace-window").ID == "" &&
-			nodes.enabled("workspace-browser").ID == "", "configured custom mode lost its installation requirement")
+	m.require(slices.Equal(m.provider.records(), []requestRecord{{providerRoute, "anonymous"}}), "catalog discovery sent an unexpected request")
+	m.press("save")
+	m.field("编辑模型")
+	// The catalog modes test both authentication protocols in the editor
+	// before leaving settings. The workspace modes use an anonymous service.
+	if m.provider.secret == "" {
+		m.configuredHome(inspect)
 	}
-	m.capture(m.main, "manager-configured")
 	return map[string]any{
 		"native_ui": "passed", "window_size": []float64{bounds.Width, bounds.Height},
 		"minimal_launcher": "passed", "settings_navigation": "passed",
@@ -177,19 +181,44 @@ func (m *manager) launcher(inspect, compact bool) map[string]any {
 	}
 }
 
-func (m *manager) selectSecondModel() {
-	m.press("workspace-model")
-	m.pressLabel(modelB)
-	m.until("second model", func(nodes tree) bool { return nodes.enabled("workspace-model").Value == modelB })
+func (m *manager) chooseAnthropic() {
+	m.press("protocol")
+	m.pressLabel("Anthropic Messages")
+	m.until("protocol change", func(nodes tree) bool {
+		return nodes.enabled("protocol").Value == "Anthropic Messages" && nodes.enabled("fetch").Label == "获取模型"
+	})
+}
+
+func (m *manager) fetchCatalog() {
+	m.press("fetch")
+	m.until("provider catalog", func(nodes tree) bool {
+		return nodes.mentions("2 个模型") && nodes.reportsLatency() && nodes.enabled("fetch").Label == "刷新目录"
+	})
+}
+
+func (m *manager) configuredHome(inspect bool) {
+	m.customHome()
+	m.checkLauncher()
+	if inspect {
+		m.field("model-picker")
+		m.launchEntry("workspace-window")
+		m.launchEntry("workspace-browser")
+	} else {
+		// Configuring a model cannot substitute a different app for Science.
+		nodes := m.nodes()
+		m.require(nodes.enabled("install").ID != "" && nodes.enabled("workspace-window").ID == "" &&
+			nodes.enabled("workspace-browser").ID == "", "configured custom mode lost its installation requirement")
+	}
+	m.capture(m.main, "manager-configured")
 }
 
 func (m *manager) enterKey(value string) {
 	for _, n := range m.nodes() {
 		key, _ := n.Key.(string)
-		if strings.HasPrefix(key, "workspace-key-") {
+		if strings.HasPrefix(key, "catalog-key-") {
 			m.require(slices.Contains(n.States, "password"), "key field is unprotected")
 			m.act(n, "setValue", value)
-			m.until("reset after key edit", func(nodes tree) bool { return nodes.enabled("workspace-model").ID == "" })
+			m.until("reset after key edit", func(nodes tree) bool { return nodes.enabled("fetch").Label == "获取模型" })
 			return
 		}
 	}
@@ -197,47 +226,68 @@ func (m *manager) enterKey(value string) {
 }
 
 func (m *manager) catalog(report map[string]any) {
-	m.localSettings()
-	m.require(m.field("workspace-model").Value == modelA, "settings navigation lost selected model")
-	m.selectSecondModel()
+	m.press("编辑模型")
+	m.require(m.field("model-id").Value == modelA, "settings navigation lost selected model")
+	m.act(m.field("model-id"), "setValue", modelB)
+	m.until("second model", func(nodes tree) bool { return nodes.enabled("model-id").Value == modelB })
 	m.require(len(m.provider.records()) == 1, "model selection sent a provider request")
 	m.capture(m.main, "manager-selection")
 	m.enterKey("invalid")
-	m.press("workspace-catalog")
+	m.press("fetch")
 	m.until("401 notice", func(nodes tree) bool { return nodes.mentions("401") })
 	m.capture(m.main, "manager-unauthorized")
-	m.enterKey(m.provider.secret)
 	for _, mode := range []string{"bearer", "x-api-key"} {
 		if mode == "x-api-key" {
-			m.press("workspace-auth")
-			m.pressLabel(mode)
-			m.until("reset after auth change", func(nodes tree) bool {
-				return nodes.enabled("workspace-auth").Value == mode && nodes.enabled("workspace-model").ID == ""
-			})
+			m.chooseAnthropic()
 		}
-		m.press("workspace-catalog")
-		m.field("workspace-model")
+		m.enterKey(m.provider.secret)
+		m.fetchCatalog()
 		rows := m.provider.records()
 		m.require(rows[len(rows)-1].auth == mode, "wrong auth mode")
-		m.customHome()
-		nodes := m.nodes()
-		installed := nodes.enabled("install").ID == ""
-		m.require((nodes.enabled("workspace-window").ID != "") == installed && (nodes.enabled("workspace-browser").ID != "") == installed, "keyed model launch must require a verified installation")
-		m.localSettings()
-		m.field("workspace-model")
-		m.selectSecondModel()
 		m.capture(m.main, "manager-"+mode)
 	}
+	m.press("save")
+	m.field("编辑模型")
+	inspect := os.Getenv("CS_MANAGER_E2E_INSPECT_INSTALLED") == "1"
+	if inspect {
+		for _, source := range []struct{ label, button string }{{"Magpie", "gateway-prefer"}, {"ChatGPT", "subscription-prefer"}} {
+			m.pressLabel(source.label)
+			m.press(source.button)
+			m.until(source.label+" preferred", func(nodes tree) bool {
+				return nodes.label("已设为首选").ID != ""
+			})
+		}
+	}
+	m.configuredHome(inspect)
+	auth := []string{"anonymous", "invalid", "bearer", "x-api-key"}
+	if inspect {
+		auth = append(auth, "x-api-key") // automatic catalog check on returning to custom mode
+		m.press("model-picker")
+		api := "自定义 API · " + m.provider.URL + "/v1 · Anthropic Messages · "
+		m.until("grouped model picker", func(nodes tree) bool {
+			return nodes.label("ChatGPT 订阅 · gpt-demo").ID != "" && nodes.label("Magpie · demo/model-11").ID != "" &&
+				nodes.label(api+modelA).ID != "" && nodes.label(api+modelB).ID != ""
+		})
+		m.capture(m.main, "manager-model-picker")
+		before := len(m.provider.records())
+		m.pressLabel(api + modelA)
+		m.until("switch preferred model", func(nodes tree) bool {
+			return nodes.enabled("model-picker").Value == modelA && nodes.enabled("workspace-window").ID != ""
+		})
+		m.require(len(m.provider.records()) == before, "switching models sent a provider request")
+		report["grouped_model_picker"] = "passed"
+	}
+	m.editAPI()
 	endpoint := strings.Replace(m.provider.URL, "127.0.0.1", "localhost", 1) + "/v1"
-	m.act(m.field("workspace-endpoint"), "setValue", endpoint)
-	m.press("workspace-catalog")
+	m.act(m.field("endpoint"), "setValue", endpoint)
+	m.press("fetch")
 	m.until("401 notice for new endpoint", func(nodes tree) bool { return nodes.mentions("401") })
-	auth := []string{"anonymous", "invalid", "bearer", "x-api-key", "anonymous"}
+	auth = append(auth, "anonymous")
 	var want []requestRecord
 	var requests [][2]string
 	for _, mode := range auth {
-		want = append(want, requestRecord{catalogRoute, mode})
-		requests = append(requests, [2]string{"GET", "/v1/models?limit=100"})
+		want = append(want, requestRecord{providerRoute, mode})
+		requests = append(requests, [2]string{"GET", "/v1/models"})
 	}
 	m.require(slices.Equal(m.provider.records(), want), "unexpected catalog requests or auth sequence")
 	m.checkKeyNotPersisted()
@@ -332,7 +382,7 @@ func (m *manager) openWeb(count int) daemon {
 func (m *manager) requireCatalogOnly() {
 	m.t.Helper()
 	for _, row := range m.provider.records() {
-		m.require(row == (requestRecord{catalogRoute, "anonymous"}), "unexpected automatic provider request")
+		m.require(row.auth == "anonymous" && (row.route == catalogRoute || row.route == providerRoute), "unexpected automatic provider request")
 	}
 }
 
@@ -388,16 +438,16 @@ func (m *manager) entries(report map[string]any) {
 	m.act(m.launchEntry("workspace-window"), "press", "")
 	m.require(m.window("page").ID == m.page && m.control("status") == session, "returning to APP replaced the window or daemon")
 	const draft = "http://localhost:3426"
-	m.localSettings()
-	m.act(m.field("workspace-endpoint"), "setValue", draft)
+	m.editAPI()
+	m.act(m.field("endpoint"), "setValue", draft)
 	m.until("draft entered", func(nodes tree) bool {
-		return nodes.enabled("workspace-endpoint").Value == draft && nodes.label("取消更改").ID != ""
+		return nodes.enabled("endpoint").Value == draft && nodes.enabled("cancel").ID != ""
 	})
 	m.customHome()
 	m.require(m.openWeb(5) == session, "pending edit changed running workspace")
-	m.localSettings()
-	m.require(m.field("workspace-endpoint").Value == draft, "web access discarded draft")
-	m.pressLabel("取消更改")
+	m.editAPI()
+	m.require(m.field("endpoint").Value == draft, "web access discarded draft")
+	m.press("cancel")
 	m.customHome()
 	m.stop()
 	m.launchEntry("workspace-window")

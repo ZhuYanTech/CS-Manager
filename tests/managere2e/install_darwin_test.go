@@ -79,7 +79,7 @@ func (m *manager) testOfflineInstall() map[string]any {
 	app := filepath.Join(dir, "Claude Science.app")
 	m.launch("install", false)
 	m.until("one-click installer", func(nodes tree) bool {
-		return nodes.enabled("install").Label == "一键安装" && nodes.mentions("未安装") && m.feedChecks() > 0
+		return nodes.enabled("install").Label == "一键安装" && nodes.mentions("未安装")
 	})
 	m.checkLauncher()
 	nodes := m.nodes()
@@ -88,6 +88,7 @@ func (m *manager) testOfflineInstall() map[string]any {
 	m.require(errors.Is(err, os.ErrNotExist), "expected an empty installation directory")
 	m.capture(m.main, "install-missing")
 	m.press("install")
+	m.pressLabel("确认安装")
 	m.wait("signed offline installation", 90*time.Second, func() bool {
 		nodes := m.nodes()
 		return nodes.mentions("0.1.76") && nodes.enabled("workspace-window").ID != "" &&
@@ -98,18 +99,11 @@ func (m *manager) testOfflineInstall() map[string]any {
 	installed := m.verifyInstallation(app)
 
 	m.press("settings")
-	m.pressLabel("安装管理")
-	verified := func(nodes tree) bool {
-		return nodes.mentions("本地归档 0.1.76") && nodes.mentions("官方签名") && nodes.mentions(app) &&
-			nodes.enabled("check").ID != "" && nodes.enabled("install").ID == ""
-	}
-	m.until("archived signed build", verified)
-	before := m.feedChecks()
-	m.press("check")
-	m.until("repeat offline check", func(nodes tree) bool { return m.feedChecks() > before && verified(nodes) })
+	m.until("settings", func(nodes tree) bool { return nodes.mentions("系统配置") })
+	m.pressLabel("返回首页")
+	m.until("verified launch controls", func(nodes tree) bool { return nodes.enabled("workspace-window").ID != "" && nodes.mentions("0.1.76") })
 	m.require(os.SameFile(installed, m.verifyInstallation(app)), "version check replaced the installed app")
 	m.capture(m.main, "install-rechecked")
-	m.pressLabel("返回首页")
 	m.field("workspace-window")
 	m.require(m.stopped() && m.window("page").ID == 0, "installation started a workspace")
 	_, err = os.Lstat(filepath.Join(m.root, "home", ".claude-science", "operon.lock"))

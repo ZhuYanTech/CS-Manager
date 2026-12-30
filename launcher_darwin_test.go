@@ -109,19 +109,13 @@ func TestLauncherOpensSettingsWithoutScience(t *testing.T) {
 	if w.page != modelsPage || !s.HasText(p.Model) {
 		t.Fatal("settings should show model configuration", s.Texts())
 	}
-	for _, tab := range []string{"返回首页", "模型配置", "本机服务", "安装管理", "管理器更新"} {
+	for _, tab := range []string{"返回首页", "系统配置", "模型配置", "系统更新"} {
 		if !s.HasText(tab) {
-			t.Errorf("missing navigation %q", tab)
+			t.Errorf("missing %s in %v", tab, s.Texts())
 		}
 	}
-	if err := s.Click("安装管理"); err != nil {
-		t.Fatal(err)
-	}
-	for _, label := range []string{"检查版本", "选择应用…", "打开 Claude"} {
-		b, ok := s.AccessByRole(ui.RoleButton, label)
-		if !ok || b.Offscreen || b.Disabled || b.Bounds.X+b.Bounds.W > 690 {
-			t.Errorf("%s is not visible and enabled: %+v", label, b)
-		}
+	if s.HasText("安装管理") || s.HasText("本机服务") {
+		t.Error("obsolete pages")
 	}
 	backToLauncher(t, s)
 	if w.page != homePage || w.homeTask.busy() || len(w.library.items) != 1 || w.library.items[0] != p {
@@ -129,37 +123,26 @@ func TestLauncherOpensSettingsWithoutScience(t *testing.T) {
 	}
 }
 
-func TestLauncherVersionRowFitsAtMinimumWidth(t *testing.T) {
-	for _, multiple := range []bool{false, true} {
-		w := window{page: homePage, ready: true, feedErr: fmt.Errorf("无法连接官方更新源")}
-		badge := "最新版本待确认"
-		if multiple {
-			w.path = "/Applications/Claude Science.app"
-			w.state = updateState{Installed: pinnedSource(), DetectedPath: w.path, Latest: "0.1.77", Available: true}
-			w.builds = []macBuild{{w.path, pinnedSource()}, {"/Applications/Other.app", pinnedSource()}}
-			w.feedErr = nil
-			badge = "新版 0.1.77"
-		}
-		wide := ui.NewTester(w.view, 940, 540)
-		openSettingsPane(t, wide, "安装管理")
-		for _, height := range []int{448, 540} {
-			s := ui.NewTester(w.view, 690, height)
-			for _, label := range []string{"本机版本", badge, "检查版本", "选择应用…"} {
-				normal, _ := wide.Find(label)
-				got, ok := s.Find(label)
-				if !ok || got.W+.1 < normal.W || got.H > normal.H+.1 {
-					t.Errorf("%q truncated at height %d: %v, want %v", label, height, got, normal)
-				}
-			}
-		}
+func TestStandaloneNoticeAndClaudeEntry(t *testing.T) {
+	w := window{page: homePage, ready: true, state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}}
+	s := ui.NewTester(w.view, 620, 410)
+	if !s.HasText("Claude Science 0.1.76 是最后一个独立版本") {
+		t.Fatal(s.Texts())
+	}
+	if b, ok := s.AccessByRole(ui.RoleButton, "启动 Claude"); !ok || b.Offscreen || b.Disabled {
+		t.Fatal(b)
+	}
+	clickControl(t, s, ui.RoleButton, "设置")
+	if s.HasText("启动 Claude") {
+		t.Fatal("Claude entry belongs on home")
 	}
 }
 
 func TestUseSavedModelForCustomLaunch(t *testing.T) {
 	updates := make(chan func(), 1)
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.RequestURI() != "/v1/models?limit=100" || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
-			t.Error("expected an anonymous workspace catalog request only")
+		if r.Method != "GET" || r.URL.RequestURI() != "/v1/models" || r.Header.Get("Authorization") != "" || r.Header.Get("x-api-key") != "" {
+			t.Error("expected an anonymous provider catalog request only")
 		}
 		fmt.Fprint(rw, `{"data":[{"id":"first"},{"id":"chosen"}]}`)
 	}))
@@ -178,7 +161,7 @@ func TestUseSavedModelForCustomLaunch(t *testing.T) {
 		t.Fatal("no workspace catalog response")
 	}
 	s.Frame()
-	if w.page != homePage || w.workspaceMode != localWorkspaceMode || w.draft.Model != "chosen" || w.catalogElapsed <= 0 || w.draft.Base != server.URL || w.modelKey.Value != "" || w.launchBlock() != "" {
+	if w.page != homePage || w.workspaceMode != localWorkspaceMode || w.draft.Model != "chosen" || w.catalogElapsed <= 0 || w.draft.Base != server.URL || w.modelKey.Value != "" || w.launchBlock() != "" || len(w.modelGroups()) != 1 || len(w.modelGroups()[0].options) != 2 {
 		t.Fatalf("model not selected: %v %q", w.draft, w.homeTask.notice)
 	}
 	for _, label := range []string{"启动 APP", "启动网页端"} {
@@ -200,7 +183,7 @@ func TestLauncherFitsWithoutDisclosure(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			t.Run(fmt.Sprint(size, dark), func(t *testing.T) {
 				w := window{page: homePage, ready: true, draft: p, saved: p, npmLatest: "9.9.9",
-					state:     updateState{Installed: appIdentity{Version: "0.1.76", Official: true}, DetectedPath: "/Applications/Claude Science.app", LocalRunning: &running, Running: true, Latest: "0.1.77"},
+					state:     updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app", LocalRunning: &running, Running: true, Latest: "0.1.77"},
 					workspace: workspaceState{Configured: true, Running: true, Model: p.Model}}
 				w.modelKey.Mode = localmodel.Bearer
 				screen := ui.NewTester(w.view, size[0], size[1])
@@ -342,6 +325,13 @@ func TestLauncherFeedbackSettles(t *testing.T) {
 	}
 }
 
+// Exercise compatibility with local connections saved before the settings merge.
+func legacyConnectionTester(w *window) *ui.Tester {
+	return ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(12).Children(func() { w.localConnectionFields(c, spacing(c)) })
+	}, 610, 420)
+}
+
 func TestLauncherKeyboardCatalogAndStableActions(t *testing.T) {
 	requests := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -358,7 +348,7 @@ func TestLauncherKeyboardCatalogAndStableActions(t *testing.T) {
 	if err := screen.Click(localWorkspace); err != nil {
 		t.Fatal(err)
 	}
-	openSettingsPane(t, screen, "本机服务")
+	screen = legacyConnectionTester(&w)
 	clickControl(t, screen, ui.RoleTextField, "Base URL")
 	screen.Type(server.URL)
 	screen.Key(0, ui.KeyEnter)
@@ -372,15 +362,15 @@ func TestLauncherKeyboardCatalogAndStableActions(t *testing.T) {
 	if len(requests) != 1 || <-requests != "GET /v1/models?limit=100" || w.draft.Model != "local-model" || w.catalogElapsed <= 0 {
 		t.Fatal("expected one catalog request and its selected model")
 	}
-	backToLauncher(t, screen)
+	screen = ui.NewTester(w.view, 690, 448)
 	for _, mode := range []string{officialWorkspace, localWorkspace} {
 		if err := screen.Click(mode); err != nil {
 			t.Fatal(err)
 		}
 		for label, before := range map[string]ui.Rect{"启动 APP": app, "启动网页端": web} {
 			after, ok := screen.Find(label)
-			if !ok || after != before {
-				t.Fatalf("%s moved from %v to %v", label, before, after)
+			if !ok || after.W != before.W || after.H != before.H || after.Y+after.H > 448 || after.X < 0 || after.X+after.W > 690 {
+				t.Fatalf("%s clipped or resized from %v to %v", label, before, after)
 			}
 		}
 	}
@@ -450,8 +440,7 @@ func TestLauncherKeyScope(t *testing.T) {
 		workspaceMode: localWorkspaceMode, draft: p, saved: p, catalogBase: p.Base, catalogModels: []string{p.Model}}
 	w.modelKey.Mode = localmodel.Bearer
 	w.catalogElapsed = 5 * time.Millisecond
-	screen := ui.NewTester(w.view, 690, 448)
-	openSettingsPane(t, screen, "本机服务")
+	screen := legacyConnectionTester(&w)
 	const secret = "synthetic-private-value"
 	if err := screen.Click("API Key"); err != nil {
 		t.Fatal(err)
@@ -481,11 +470,11 @@ func TestLauncherKeyScope(t *testing.T) {
 	w.catalogModels = []string{"new-model"}
 	w.draft.Model = "new-model"
 	screen.Frame()
-	backToLauncher(t, screen)
+	screen = ui.NewTester(w.view, 690, 448)
 	if b, ok := screen.AccessByRole(ui.RoleButton, "启动 APP"); !ok || b.Disabled || w.customRoute().key.Value != secret || w.customRoute().key.Mode != localmodel.Bearer {
 		t.Fatal("a verified keyed catalog must retain its credentials on launch")
 	}
-	openSettingsPane(t, screen, "本机服务")
+	screen = legacyConnectionTester(&w)
 	if err := screen.Click("认证方式"); err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +506,7 @@ func TestModelLibraryHasSeparateKeyAndNoChat(t *testing.T) {
 	w := window{page: homePage, workspaceMode: localWorkspaceMode}
 	w.library.begin(-1)
 	w.modelKey.Value = "home-only"
-	screen := ui.NewTester(w.view, 690, 448)
+	screen := ui.NewTester(w.view, 690, 650)
 	openSettingsPane(t, screen, modelsPage)
 	if w.library.edit.key.Value != "" {
 		t.Fatal("home credential shared with model library")
@@ -539,8 +528,8 @@ func TestModelLibraryHasSeparateKeyAndNoChat(t *testing.T) {
 	if b, ok := screen.AccessByRole(ui.RoleButton, "保存模型"); !ok || b.Offscreen || b.Bounds.H < 25 || screen.HasText("发送") {
 		t.Fatal("missing save or unexpected chat controls")
 	}
-	if err := screen.Click("本机服务"); err != nil {
-		t.Fatal(err)
+	if screen.HasText("本机服务") || screen.HasText("安装管理") || !screen.HasText("系统配置") {
+		t.Fatal("obsolete settings navigation", screen.Texts())
 	}
 	if w.modelKey.Value != "home-only" || !screen.HasText("Base URL") {
 		t.Fatal("model library replaced launcher state")
@@ -553,8 +542,7 @@ func TestSearchLongCatalog(t *testing.T) {
 	for i := range 100 {
 		w.catalogModels = append(w.catalogModels, fmt.Sprintf("model-%02d", i))
 	}
-	screen := ui.NewTester(w.view, 690, 448)
-	openSettingsPane(t, screen, "本机服务")
+	screen := legacyConnectionTester(&w)
 	if err := screen.Click("选择模型"); err != nil {
 		t.Fatal(err)
 	}

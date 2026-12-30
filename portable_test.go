@@ -34,13 +34,13 @@ func TestPortableHomeActions(t *testing.T) {
 			w.ready, w.path = true, target
 			w.state.WSLLinux = []string{target}
 			w.state.WSL = []runtimeInstall{{Distro: target, Version: "0.1.76", Running: &active}}
-			view := w.wslView
+			view := func(c *ui.Context) { w.portableControls(c, w.path, true) }
 			if platform == "linux" {
 				target = "/home/me/.local/bin/claude-science"
 				w.path = target
 				w.state.Linux = &linuxHost{Distro: "Ubuntu", Active: &active, Desktop: true}
 				w.state.Installed.Version = "0.1.76"
-				view = w.linuxView
+
 			}
 			w.refreshSubscription(true)
 			finish()

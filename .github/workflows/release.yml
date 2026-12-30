@@ -12,76 +12,152 @@ on:
         description: Independently verified SHA-256 of the npm tarball
         required: true
         type: string
-permissions: {}
+permissions:
+  contents: read
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: cs-manager-release
+  queue: max
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  TWO_PHASE: ${{ vars.NPM_TWO_PHASE == 'true' }}
+
 jobs:
-  build:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci.yml
-  publish:
-    needs: build
+  preflight:
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: cs-manager-package
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Publish through npm trusted publishing
-        run: npm publish "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz" --registry=https://registry.npmjs.org --access public --ignore-scripts
-  release:
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: cs-manager-package
-      - name: Attach platform downloads and SHA-256 checksums
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a versioned commit from main
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          files=(CS-Manager-darwin-arm64.zip cs-manager-linux-x64 cs-manager-win32-x64.exe "zhuyan-tech-cs-manager-${GITHUB_REF_NAME#v}.tgz")
-          sha256sum "${files[@]}" > SHA256SUMS
-          notes=(--generate-notes)
-          if [[ -s notes.md ]]; then notes=(--notes-file notes.md); fi
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" "${notes[@]}"
-  publish-existing:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Verify the published release archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
           SHA256: ${{ inputs.sha256 }}
         shell: bash
         run: |
-          set -eu
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
-          file="zhuyan-tech-cs-manager-${TAG#v}.tgz"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file"
-          printf '%s  %s\n' "$SHA256" "$file" | sha256sum --check -
-          tar -xOzf "$file" package/package.json |
-            jq -e --arg version "${TAG#v}" '.name == "@zhuyan-tech/cs-manager" and .version == $version and .repository.url == "git+https://github.com/ZhuYanTech/CS-Manager.git"'
-          echo "TARBALL=$file" >> "$GITHUB_ENV"
-      - name: Publish verified archive with OIDC
-        # This workflow verifies an existing build and cannot attest to its origin.
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected vX.Y.Z'; exit 1; }
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$(git rev-parse HEAD)"
+          else
+            [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid archive SHA-256'; exit 1; }
+          fi
+          test "v$(git show "$commit:VERSION")" = "$TAG"
+          git show "$commit:npm/package.json" |
+            jq -e --arg version "${TAG#v}" '.name == "@zhuyan-tech/cs-manager" and .version == $version'
+          node .github/scripts/npm-release.mjs check
+
+  build:
+    needs: preflight
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      package: true
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha256: ${{ steps.assets.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cs-manager-package
+          path: ${{ runner.temp }}
+      - name: Reject conflicts with any previously published npm archive
+        run: node .github/scripts/npm-release.mjs check-archive
+      - name: Publish verified platform downloads and checksums
+        id: assets
         env:
-          NPM_CONFIG_PROVENANCE: 'false'
-        run: npm publish "$TARBALL" --ignore-scripts --access public --registry=https://registry.npmjs.org
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/github-release.sh "$RUNNER_TEMP/zhuyan-tech-cs-manager-${TAG#v}.tgz"
+
+  publish:
+    needs: [preflight, release]
+    if: >-
+      !cancelled() && needs.preflight.result == 'success' &&
+      (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sha256: ${{ needs.release.outputs.sha256 || inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.3
+      - name: Fetch the exact GitHub release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "zhuyan-tech-cs-manager-${TAG#v}.tgz" --dir "$RUNNER_TEMP"
+      - name: Publish via OIDC only if the version is absent
+        env:
+          SHA256: ${{ needs.release.outputs.sha256 || inputs.sha256 }}
+          # A manual recovery must not claim that this run built the original archive.
+          NPM_CONFIG_FETCH_TIMEOUT: 600000
+          NPM_CONFIG_FETCH_RETRIES: 0
+          NPM_CONFIG_PROVENANCE: ${{ github.event_name == 'push' }}
+        run: node .github/scripts/npm-release.mjs publish
+
+  verify:
+    needs: publish
+    if: "!cancelled() && needs.publish.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+      - name: Verify the public archive and install in an isolated prefix
+        env:
+          SHA256: ${{ needs.publish.outputs.sha256 }}
+        run: node .github/scripts/npm-release.mjs verify
+
+  promote:
+    needs: [publish, verify]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      vars.NPM_TWO_PHASE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.3
+      - name: Promote the verified version to latest
+        env:
+          SHA256: ${{ needs.publish.outputs.sha256 }}
+        run: node .github/scripts/npm-release.mjs promote

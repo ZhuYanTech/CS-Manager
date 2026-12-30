@@ -55,7 +55,7 @@ func safeName(name string) bool {
 	return name != "" && lower != "docker-desktop" && lower != "docker-desktop-data" && !strings.HasPrefix(name, "-") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
-const pathSetup = `export PATH="$HOME/.local/bin:$PATH"; `
+const pathSetup = `export PATH="$HOME/.local/share/cs-manager/bin:$HOME/.local/bin:$PATH"; `
 const probe = pathSetup + `exec claude-science --version`
 const status = pathSetup + `exec claude-science status`
 
@@ -146,6 +146,9 @@ func Launch(ctx context.Context, run Run, name string, open func(string) error) 
 	found, err := Detect(ctx, run, name)
 	if err != nil || len(found) == 0 {
 		return errors.New("Claude Science was not detected in the selected WSL2 distribution")
+	}
+	if found[0].Version != supportedVersion {
+		return errors.New("请先安装官方 Claude Science " + supportedVersion)
 	}
 	active, err := Running(ctx, run, name)
 	if err != nil {

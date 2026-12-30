@@ -37,7 +37,7 @@ func TestListAndRegistration(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(names, []string{"科研 Ubuntu", "Debian  Work", selected}) {
 		t.Fatalf("List = %q, %v", names, err)
 	}
-	for _, operation := range []func(context.Context, Run, string) error{Deploy, Stop} {
+	for _, operation := range []func(context.Context, Run, string) error{func(ctx context.Context, run Run, name string) error { return Deploy(ctx, run, name, run) }, Stop} {
 		for _, name := range []string{"", "--exec", "Old Linux", "docker-desktop", "absent"} {
 			if operation(ctx, run, name) == nil {
 				t.Fatalf("accepted %q", name)
@@ -58,7 +58,7 @@ func TestDeployRetry(t *testing.T) {
 			return nil, nil
 		}
 		switch script {
-		case ordinaryUser, aptDistro:
+		case ordinaryUser, aptDistro, noManagedCLI:
 			return nil, nil
 		case dependencies:
 			if packages == 0 {
@@ -67,7 +67,7 @@ func TestDeployRetry(t *testing.T) {
 			return []byte("ready"), nil
 		case probe:
 			if installed {
-				return []byte("claude-science 1.2.3"), nil
+				return []byte("claude-science 0.1.76"), nil
 			}
 			return nil, errors.New("missing CLI")
 		case installCLI:
@@ -82,7 +82,7 @@ func TestDeployRetry(t *testing.T) {
 		return nil, nil
 	})
 	for i, wantSuccess := range []bool{false, true, true} {
-		err := Deploy(context.Background(), run, selected)
+		err := Deploy(context.Background(), run, selected, run)
 		if (err == nil) != wantSuccess {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
@@ -114,6 +114,9 @@ func TestDeployFailures(t *testing.T) {
 					}
 					return []byte("ready"), nil
 				case probe:
+					if installs == 0 {
+						return nil, errors.New("missing")
+					}
 					return []byte("not a version"), nil
 				case installCLI:
 					installs++
@@ -123,7 +126,7 @@ func TestDeployFailures(t *testing.T) {
 				}
 				return nil, nil
 			})
-			err := Deploy(context.Background(), run, selected)
+			err := Deploy(context.Background(), run, selected, run)
 			if err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("got %v", err)
 			}
@@ -173,7 +176,7 @@ func TestDeployCanceledDuringProbe(t *testing.T) {
 	defer cancel()
 	run := distroRun(t, func(root bool, script string) ([]byte, error) {
 		switch script {
-		case ordinaryUser, aptDistro:
+		case ordinaryUser, aptDistro, noManagedCLI:
 			return nil, nil
 		case dependencies:
 			return []byte("ready"), nil
@@ -184,7 +187,57 @@ func TestDeployCanceledDuringProbe(t *testing.T) {
 		t.Fatal("deployment continued after cancellation")
 		return nil, nil
 	})
-	if err := Deploy(ctx, run, selected); !errors.Is(err, context.Canceled) {
+	if err := Deploy(ctx, run, selected, run); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPinnedWSLUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		old, status        string
+		wantUpload, wantOK bool
+	}{
+		{"0.1.75", `{"running":false}`, true, true},
+		{"0.1.75", `{"running":true}`, false, false},
+		{"0.1.75", `{}`, false, false},
+		{"0.1.76", "", false, true},
+		{"0.1.77", "", false, false},
+		{"0.2.0", "", false, false},
+		{"0.1.1-test", "", false, false},
+		{"unexpected", "", false, false},
+	} {
+		uploaded := false
+		run := distroRun(t, func(root bool, script string) ([]byte, error) {
+			if root {
+				t.Fatal("unexpected root install")
+			}
+			switch script {
+			case ordinaryUser, aptDistro:
+				return nil, nil
+			case dependencies:
+				return []byte("ready"), nil
+			case probe:
+				if uploaded {
+					return []byte(supportedVersion), nil
+				}
+				return []byte(tc.old), nil
+			case status:
+				return []byte(tc.status), nil
+			default:
+				t.Fatal("unexpected command", script)
+				return nil, nil
+			}
+		})
+		upload := distroRun(t, func(root bool, script string) ([]byte, error) {
+			if root || script != installCLI || strings.Contains(script, "curl") {
+				t.Fatal("invalid transfer command")
+			}
+			uploaded = true
+			return nil, nil
+		})
+		err := Deploy(t.Context(), run, selected, upload)
+		if (err == nil) != tc.wantOK || uploaded != tc.wantUpload {
+			t.Fatalf("%+v: uploaded=%t, err=%v", tc, uploaded, err)
+		}
 	}
 }

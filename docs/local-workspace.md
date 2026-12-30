@@ -2,38 +2,40 @@
 
 ## 选择入口
 
-「工作区」指 Claude Science 的 Projects 界面及其本机项目数据。配置模型前无需创建工作区，也可以先测速，稍后再安装 Claude Science。
+「工作区」指 Claude Science 的 Projects 界面及其本机项目数据。配置模型前无需创建工作区。首页顶部切换「原生模式」和「自定义模式」，右上角齿轮打开「系统配置」。模型配置和系统更新在同一页。
 
-| 平台（CS Manager 1.5.6） | 进入模型配置 | 自定义模式可用来源 | 打开项目 |
-| --- | --- | --- | --- |
-| macOS · Apple Silicon | 右上角齿轮 →「模型配置」 | ChatGPT、自定义 API、Magpie | APP 或浏览器 |
-| Windows x64 | 侧栏 →「模型配置」 | Windows 主机的 ChatGPT | 默认浏览器，后台在所选 WSL2 发行版运行 |
-| Linux x64 | 侧栏 →「模型配置」 | 当前 Linux 用户的 ChatGPT | 默认浏览器，需要桌面会话 |
+| 平台 | 自定义模式可用来源 | 打开项目 |
+| --- | --- | --- |
+| macOS · Apple Silicon | ChatGPT、自定义 API、Magpie | APP 或浏览器 |
+| Windows x64 | Windows 主机的 ChatGPT | 默认浏览器，后台在所选 WSL2 发行版运行 |
+| Linux x64 | 当前 Linux 用户的 ChatGPT | 默认浏览器，需要桌面会话 |
 
-三端都能配置和检测自定义 API、Magpie 与 ChatGPT。Windows 和 Linux 当前仅支持将 ChatGPT 接入自定义项目。
+三端都能配置和检测自定义 API、Magpie 与 ChatGPT。Windows 和 Linux 当前仅支持将 ChatGPT 接入自定义项目。切换到「自定义模式」会检查已配置的来源。首页下拉列表按来源分组，选择后将保存为首选模型。若显示「暂无可用模型」，点「前往设置」添加配置或重新获取模型目录。
 
 [Anthropic 的迁移说明](https://claude.com/docs/claude-science/overview)和[已保存工作转移入口](https://claude.ai/move-claude-science)由官方维护。CS Manager 不会自动搬迁项目或更改 Claude 的模型与账号。原生模式保留官方登录和访问权限检查。
 
 ## 自定义模式
 
-自定义模式需要校验通过的官方 Claude Science 0.1.76。无需登录 Claude，不使用 Claude 账号的云端权益。所选模型服务可能要求自己的 API Key 或已有登录。
+两种模式都需要官方 Claude Science 0.1.76。首次启动未检测到安装时点「一键安装」。检测到旧版时先保存工作、退出旧应用并停止后台，再点「一键更新」。确认后等待校验和安装完成，看到成功提示后即可进入首页。详见[原包校验与离线安装](#原包校验与离线安装)。
+
+自定义模式无需登录 Claude，不使用 Claude 账号的云端权益。所选模型服务可能要求自己的 API Key 或已有登录。
 
 ### Windows 与 Linux
 
 1. 按[安装和使用步骤](../README.md#linux-与-windows)安装官方 Linux x64 程序。Windows 用户先选择已安装 Science 的 WSL2 发行版。
 2. 在**运行管理器的主机**上，确认官方 Codex 可以使用已有的 ChatGPT 登录。Windows 用户无需在 WSL2 安装或登录 Codex。仅登录网页版 ChatGPT 或设置 API Key 无法提供订阅登录。
-3. 进入「模型配置」→「ChatGPT」。点「测试连接」刷新账号和目录，选模型及可用的推理强度，点「设为首选」。返回首页，点「启动自定义模式」。
+3. 点齿轮进入「模型配置」→「ChatGPT」。点「测试连接」刷新账号和目录，选模型及可用的推理强度，点「设为首选」。返回首页，切到「自定义模式」，确认所选模型后点「启动自定义模式」。
 4. 使用期间保持管理器运行。关闭浏览器后，点「重新打开」可继续使用当前后台。要更换首选模型或发行版，请等任务完成后点「停止自定义后台」，再重新启动。
 
-「在浏览器中打开 CS」（Windows）和「打开浏览器工作区」（Linux）保留官方登录。使用订阅模型时请选择「启动自定义模式」。
+「原生模式」下的浏览器入口保留官方登录。使用订阅模型时请先切换到「自定义模式」。
 
 ### macOS
 
-首页「原生模式」打开官方应用或网页端。要使用已迁入 Claude 的 Science，点齿轮 →「安装管理」→「打开 Claude」。使用自定义模型请按下面的步骤操作。
+首页「原生模式」打开官方应用或网页端。要使用已迁入 Claude 的 Science，点原生模式首页底部的「启动 Claude」。使用自定义模型请按下面的步骤操作。
 
-1. 确认「安装管理」中选中了官方签名的 Claude Science 0.1.76。未安装时在首页点「一键安装」。已安装其他版本时，可点「选择应用…」指定保留的 0.1.76。
-2. 点齿轮 →「模型配置」。自定义 API 在「模型库」里添加并保存，多个模型可用星标「设为首选」。Magpie 和 ChatGPT 各有单独的选项卡，选定模型后点「设为首选」。使用原有本机 Anthropic Messages 服务也可从齿轮 →「本机服务」获取目录并选择模型。
-3. 返回首页选择「自定义模式」，点「启动 APP」或「启动网页端」。首次启动需要验证官方应用并在专用目录内准备运行组件，原安装包保持不变。APP 和网页端共用同一个自定义后台，已运行时可点「返回 APP」或「打开网页端」继续工作。
+1. 点齿轮 →「模型配置」。自定义 API 在「模型库」里添加并保存，多个模型可用星标「设为首选」。本机 Anthropic Messages 服务也在这里添加。Magpie 和 ChatGPT 各有单独的选项卡，选定模型后点「设为首选」。
+2. 返回首页选择「自定义模式」。从下拉列表选择模型，点「启动 APP」或「启动网页端」。
+3. 首次启动需要验证官方应用并在专用目录内准备运行组件，原安装包保持不变。APP 和网页端共用同一个自定义后台，已运行时可点「返回 APP」或「打开网页端」继续工作。
 4. 在 Projects 中打开已有项目。可在输入区的模型菜单中切换当前服务提供的模型。更换服务来源前先保存工作，等任务结束后点「停止后台」，再修改配置并重新启动。重新打开运行中的网页端会沿用当前后台的配置。
 
 ### 模型来源与工具
@@ -71,7 +73,13 @@ Mac 自定义 APP 的文件传输完成后，关闭项目窗口不会中断最�
 | macOS | `~/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/`，沿用 1.4.4 的目录 |
 | Linux 或 Windows 所选 WSL2 发行版 | `~/.cs-manager/science/home/.claude-science/`，其中 `~` 指运行 Science 的 Linux 用户主目录 |
 
-升级、备份或恢复前，请先等待任务完成并停止自定义后台。将 `operon-cli.db`、`encryption.key` 和其他关联文件一起备份。恢复时从同一份备份还原完整目录，避免混用不同版本的密钥和数据库。Mac「安装管理」中的「恢复上次安装」只恢复应用包。
+升级、备份或恢复前，请先等待任务完成并停止自定义后台。将 `operon-cli.db`、`encryption.key` 和其他关联文件一起备份。恢复时从同一份备份还原完整目录，避免混用不同版本的密钥和数据库。Mac 升级旧版时保留的 `.cs-manager-backups` 只包含应用备份，不包含项目。
+
+### 管理器更新
+
+窗口标题显示当前运行的 CS Manager 版本。「系统配置」→「系统更新」中的「自动检查更新」默认开启，首次启动和以后每次启动都查询 npm，首页状态稍后自动隐藏。关闭后可手动点「检查更新」。发现新版时，点「更新并重启」会更新全局 npm 包，校验新启动器的版本并自动重启。如果新版已安装，点「立即重启」。
+
+macOS 和 Windows 在新版启动后仅清理可识别的旧版 npm 启动缓存。Linux 直接运行全局包内的程序。独立下载的管理器、Claude Science、项目和模型配置都会保留。若仍打开旧版，退出菜单栏或托盘中的旧实例，运行 `cs-manager --version` 和 `cs-manager`，核对窗口标题。详见[更新 CS Manager](../README.md#更新-cs-manager)。
 
 ## 连接测速
 
@@ -91,7 +99,7 @@ API Key 和网关密钥只在内存中保留，不随模型偏好保存。关闭
 | API Key | 无需认证时留空。OpenAI 两种接口默认用 Bearer，Anthropic 默认用 `x-api-key`。更改地址或 API 类型会清空输入框中的密钥 |
 | 模型 ID | 点击「获取模型」后从列表选择，或填写服务商给出的 ID |
 
-「获取模型」向 Base URL 下的 `/models` 发送一次 GET 请求，不跟随重定向。远程接口需用 HTTPS，本机回环地址可以使用 HTTP。需要重新测速时点击「刷新目录」。如果目录返回 401 或 403，请核对密钥、认证方式和目录访问权限。若服务商没有开放模型列表，可手动填写 ID 并保存。
+「获取模型」向 Base URL 下的 `/models` 发送一次 GET 请求，不跟随重定向。远程接口需用 HTTPS，本机回环地址可以使用 HTTP。需要重新测速时点击「刷新目录」。如果目录返回 401 或 403，请核对密钥、认证方式和目录访问权限。手动填写模型 ID 可以保存配置，但若服务商没有开放目录，首页无法通过目录检测列出该模型。
 
 ### Magpie
 
@@ -118,18 +126,39 @@ Windows 主机负责订阅请求，模型目录、消息、附图和工具结果
 | 现象 | 处理方法 |
 | --- | --- |
 | 已登录但没有模型 | 确认主机当前用户的官方 Codex 能看到 ChatGPT 登录。管理器使用默认用户目录，不继承自定义 `CODEX_HOME`。切换账号后重新点「测试连接」。 |
-| 有绿点，首页仍显示「配置 ChatGPT」 | 检查当前目录是否仍包含已保存的模型和推理强度。重新选择后点「设为首选」。 |
+| 有绿点，首页仍显示「暂无可用模型」 | 检查当前目录是否仍包含已保存的模型和推理强度。重新选择后点「设为首选」。Windows 和 Linux 的自定义项目只支持 ChatGPT。 |
 | 找不到启动按钮或提示沙盒不可用 | 确认安装了官方 0.1.76 Linux x64 程序，在运行 Science 的 Linux 环境检查 bubblewrap、socat 和用户命名空间。使用普通用户启动，Linux 桌面需有默认浏览器。 |
 | WSL2 断开或完全退出管理器 | 重新打开管理器，确认原发行版和首选模型，待模型目录刷新后点「启动自定义模式」尝试重连。若提示后台配置不同，请先停止空闲的自定义后台。 |
 | 点击「重新打开」仍是旧模型 | 该按钮复用当前后台。确认任务结束后，停止自定义后台并按新配置启动。 |
 
 ## 原包校验与离线安装
 
-以下步骤适用于 Apple Silicon Mac。管理器与 Claude Science 的安装包需要分别准备。管理器本身可直接运行桌面应用，也可[从本地 npm 安装包安装](../README.md#安装和更新-cs-manager)。
+### 使用 npm 安装包
 
-1. 保留官方 0.1.76 构建 `806773b6` 的原始 `Claude-Science-Desktop-darwin-arm64.zip`。原包大小为 207,663,498 字节。解压后重新压缩、改名的其他构建和符号链接都不能用作归档。
-2. 将原包放到下方的归档目录并核对哈希。示例假设 ZIP 在当前用户的「下载」文件夹里。`cp -n` 会保留目标目录里已有的同名文件。
-3. 若旧版正在运行，先保存工作、退出官方应用并停止后台。新环境可在首页点「一键安装」，已有安装时从齿轮 →「安装管理」检查版本。如果安装了 npm 启动器，也可执行 `cs-manager check-update`、`cs-manager install`。
+从 [GitHub Releases](https://github.com/ZhuYanTech/CS-Manager/releases) 下载约 350 MB 的 `.tgz`，核对同一发布中的 `SHA256SUMS`，然后[从本地 npm 安装包安装](../README.md#安装和更新-cs-manager)。运行 `cs-manager` 并在首页确认安装。也可使用 `cs-manager check-update` 查看本机状态，执行 `cs-manager install` 安装 Claude Science。
+
+源码和 npm 包保留了 Anthropic 官方 Claude Science **0.1.76**（构建 `806773b6`）的两份原始文件，按每片最多 48 MiB 保存。以下链接指向官方固定来源。表中的字节数及 SHA-256 对应合并后的完整原包。
+
+| 平台 | 官方原包 | 字节数 | SHA-256 |
+| --- | --- | ---: | --- |
+| macOS arm64 | [Claude-Science-Desktop-darwin-arm64.zip](https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/806773b6/Claude-Science-Desktop-darwin-arm64.zip) | 207,663,498 | `c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb` |
+| Linux x64 / Windows WSL2 | [operon-linux-x64](https://storage.googleapis.com/operon-dist-cf94a20e-f71c-413c-bd00-9e12b1fedf59/operon-releases/806773b6/operon-linux-x64) | 170,195,120 | `f13ccc0e22d92983f5fbf558360cd213cd8629694f00565aa09e281d03f058a0` |
+
+管理器只合并当前平台所需的分片。Mac 还会验证应用签名、版本和固定指纹。Windows 在主机校验后，通过标准输入将原包传给所选 WSL2 发行版，在 Linux 内再次核对哈希。若内置分片缺失或校验失败，请重新安装完整的 npm 包。
+
+离线安装需要预先备好系统依赖。启用 WSL2、安装 Ubuntu、补装 Linux 软件包以及登录、访问远程模型可能需要联网。原生模式仍受官方服务与账号权限限制。
+
+### 使用独立下载的管理器
+
+GitHub Release 中单独下载的管理器程序未内嵌原包。可将对应平台的完整文件放到下表所列目录，保留原始文件名。找不到本地归档时，管理器会尝试上表中的官方固定地址。校验失败时停止安装。不要重新压缩 ZIP、使用其他构建或用符号链接代替原文件。
+
+| 系统 | 原包存放目录 |
+| --- | --- |
+| macOS | `~/Library/Application Support/CS Manager/archives/0.1.76-806773b6/` |
+| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/CS Manager/archives/0.1.76-806773b6/` |
+| Windows 主机 | `%APPDATA%\CS Manager\archives\0.1.76-806773b6\` |
+
+以下示例假设 Mac 原包在当前用户的「下载」文件夹里。`cp -n` 会保留目标目录里已有的同名文件。
 
 ```sh
 archive_dir="$HOME/Library/Application Support/CS Manager/archives/0.1.76-806773b6"
@@ -139,13 +168,20 @@ cp -n "$HOME/Downloads/$zip_name" "$archive_dir/$zip_name"
 shasum -a 256 "$archive_dir/$zip_name"
 ```
 
-预期 SHA-256 为 `c264e5fd446bd4783864f5041c5218914d5fee18d683f87098839ed614b480eb`。若不匹配，请保留原文件并检查来源，不要继续安装。
-
-管理器优先查询官方更新清单。清单无法获取时，可从经校验的本机归档安装。在线清单指向同一构建时，也可直接用匹配的本机 ZIP。清单无效、哈希不符或签名异常时会停止安装。管理器在临时目录内校验归档、应用签名、版本和固定指纹，不会用归档覆盖更高版本。离线归档仅用于安装应用。原生模式的登录和访问仍受官方服务与账号权限限制。
+核对上表的 SHA-256 后，在首页确认安装。若不匹配，请保留原文件并检查来源，不要继续安装。
 
 ## 在本机复测
 
 请在仓库根目录运行。常规测试使用模拟账号或模型目录。以下真实目录检查需主动设置环境变量，不发送对话。
+
+### 验证分片与离线安装
+
+第一条命令校验两套分片的数量、长度和合并后的 SHA-256。第二条命令按运行平台在临时目录验证 Mac 应用安装或 Linux 原包重建。Windows 使用相同的 Linux 原包，无需更改 WSL2 配置。
+
+```sh
+node -e "require('./npm/scripts/runtime.js').verifyRuntime('npm/assets/runtime')"
+go test -count=1 -v -run '^TestInstall160BundledOffline' .
+```
 
 ### 已安装的模型来源
 
@@ -195,7 +231,7 @@ CS_MANAGER_E2E=catalog go test -count=1 -v ./tests/managere2e
 CS_MANAGER_E2E=compact CS_MANAGER_E2E_INSPECT_INSTALLED=1 go test -count=1 -v ./tests/managere2e
 ```
 
-以上两项通过模拟订阅和本机网关验证模型来源切换和连接检测，不访问本机 ChatGPT 账号。另使用本机测试服务验证目录请求，覆盖匿名访问、错误密钥、两种鉴权方式、密钥遮罩以及更换地址时清空密钥。`compact` 使用 690 × 480 的深色窗口。设置 `CS_MANAGER_E2E_INSPECT_INSTALLED=1` 会读取本机安装及签名。
+以上两项通过模拟订阅和本机网关验证模型来源切换和连接检测，不访问本机 ChatGPT 账号。另使用本机测试服务验证目录请求，覆盖匿名访问、错误密钥、两种鉴权方式、密钥遮罩以及更换地址时清空密钥。`compact` 使用紧凑深色窗口。设置 `CS_MANAGER_E2E_INSPECT_INSTALLED=1` 会读取本机安装及签名。
 
 ### Mac 原版 Projects 与启动入口
 

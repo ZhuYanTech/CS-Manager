@@ -70,11 +70,11 @@ func (w *window) subscriptionView(c *ui.Context) {
 	s, t := w.subscription, c.Theme()
 	busy := s.task.busy() || w.modelTask.busy() || w.confirm != ""
 	connected := len(s.catalog.Models) != 0
-	ui.Column(c.Key("subscription")).FillWidth().Gap(14).Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Padding(14).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+	ui.Column(c.Key("subscription")).FillWidth().Gap(9).Children(func() {
+		ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, "ChatGPT 账号").FontSize(17).Bold()
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					ui.Text(c, "ChatGPT 账号").FontSize(15).Bold()
 					if connected {
 						connectionStatus(c, s.elapsed, fmt.Sprintf("%s · %d 个模型", s.planLabel(), len(s.catalog.Models)))
 					} else {
@@ -143,7 +143,7 @@ func (w *window) subscriptionView(c *ui.Context) {
 					options = append(options, effortLabel(e))
 				}
 				label := effortLabel(s.effort)
-				if ui.Select(c.Key("subscription-effort"), &label, options).Label("推理强度").Grow(1).Disabled(busy).Changed() {
+				if ui.Select(c.Key("subscription-effort"), &label, options).Label("推理强度").Grow(1).MinWidth(0).Disabled(busy).Changed() {
 					if i := slices.Index(options, label); i >= 0 {
 						s.effort = values[i]
 						s.task = activity{}

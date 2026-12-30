@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // Re-run the test executable as npm (or node.exe on Windows). This exercises
@@ -17,6 +20,18 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("CS_MANAGER_TEST_NPM") == "1" {
 		exe, err := os.Executable()
+		if err == nil && (filepath.Base(exe) == "node" || filepath.Base(exe) == "node.exe") && len(os.Args) > 1 &&
+			os.Args[1] == filepath.Join(filepath.Dir(exe), npmPackage, "bin", "cs-manager.js") {
+			if len(os.Args) == 3 && os.Args[2] == "--version" {
+				fmt.Println(os.Getenv("MOCK_LAUNCHER_VERSION"))
+				os.Exit(0)
+			}
+			if len(os.Args) == 2 {
+				fmt.Println("restarted")
+				os.Exit(0)
+			}
+			os.Exit(2)
+		}
 		if err != nil || (filepath.Base(exe) != "npm" && filepath.Base(exe) != "node.exe") {
 			os.Exit(2)
 		}
@@ -187,4 +202,118 @@ func TestManagerNPM(t *testing.T) {
 			t.Fatalf("global package after install: %q, %v", got, err)
 		}
 	})
+
+	t.Run("verify-running-version-before-restart", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			if err := os.WriteFile(filepath.Join(dir, "node"), data, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		launcher := filepath.Join(dir, npmPackage, "bin", "cs-manager.js")
+		if err := os.MkdirAll(filepath.Dir(launcher), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(launcher, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MOCK_LAUNCHER_VERSION", running)
+		if _, err := verifiedManagerLaunch(t.Context(), latest); err == nil {
+			t.Fatal("trusted the package version despite an old executable")
+		}
+		t.Setenv("MOCK_LAUNCHER_VERSION", latest)
+		cmd, err := verifiedManagerLaunch(t.Context(), latest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "restarted" {
+			t.Fatalf("didn't run the verified launcher: %s %v", out, err)
+		}
+	})
+
+	t.Run("startup-opt-out-and-manual-check", func(t *testing.T) {
+		file := filepath.Join(dir, "preferences", "models.json")
+		updates := make(chan func(), 1)
+		newWindow := func() *window {
+			return &window{library: modelLibrary{file: file}, post: func(fn func()) { updates <- fn }}
+		}
+		finish := func() {
+			select {
+			case done := <-updates:
+				done()
+			case <-time.After(10 * time.Second):
+				t.Fatal("no completion")
+			}
+		}
+		w := newWindow()
+		w.checkManagerOnStartup()
+		if !w.managerTask.busy() || !w.showUpdateStatus {
+			t.Fatal("startup check disabled by default")
+		}
+		if err := w.setAutoCheck(false); err != nil {
+			t.Fatal(err)
+		}
+		finish()
+		if w.promptPending || w.showUpdateStatus {
+			t.Fatal("prompted despite opt-out")
+		}
+		w = newWindow()
+		w.checkManagerOnStartup()
+		if w.managerTask.busy() || w.showUpdateStatus || !w.updatesOff {
+			t.Fatal("unexpected startup query")
+		}
+		w.checkManager()
+		finish()
+		if !w.promptPending || w.restartVersion != latest {
+			t.Fatal("manual check must offer restart")
+		}
+		if err := w.setAutoCheck(true); err != nil {
+			t.Fatal(err)
+		}
+		w = newWindow()
+		w.checkManagerOnStartup()
+		finish()
+		screen := ui.NewTester(w.updateIndicator, 550, 64)
+		if !screen.HasText(w.npmStatus) || !w.promptPending {
+			t.Fatalf("missing startup result: %v", screen.Texts())
+		}
+		screen.Advance(5 * time.Second)
+		screen.Frame()
+		if screen.HasText(w.npmStatus) || w.showUpdateStatus {
+			t.Fatal("indicator did not hide")
+		}
+	})
+}
+
+func TestPruneOnlyOlderOwnedManagerCaches(t *testing.T) {
+	for _, bin := range []string{filepath.Join("CS Manager.app", "Contents", "MacOS", "CS Manager"), "cs-manager-win32-x64.exe"} {
+		root := t.TempDir()
+		cache := func(version string) string {
+			dir := filepath.Join(root, version+"-"+strings.Repeat("a", 64))
+			path := filepath.Join(dir, bin)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, nil, 0700); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}
+		current, newer, old, unrelated := cache("1.6.0"), cache("1.6.1"), cache("1.5.6"), cache("1.4.0")
+		if err := os.WriteFile(filepath.Join(unrelated, "manual-copy"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		pruneCache(root, filepath.Join(root, "standalone", bin), bin, "1.6.0")
+		if _, err := os.Stat(old); err != nil {
+			t.Fatal("unmanaged launch removed caches")
+		}
+		pruneCache(root, filepath.Join(current, bin), bin, "1.6.0")
+		if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("old version not cleaned")
+		}
+		for _, keep := range []string{current, newer, unrelated} {
+			if _, err := os.Stat(keep); err != nil {
+				t.Fatalf("removed %v: %v", keep, err)
+			}
+		}
+	}
 }

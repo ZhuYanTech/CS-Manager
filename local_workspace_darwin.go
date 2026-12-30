@@ -60,34 +60,14 @@ func (w *window) modelLaunchAction(c *ui.Context, p modelPrefs) {
 	if w.workspace.Running {
 		return
 	}
-	base, err := workspaceOrigin(p.Base)
-	if err != nil || p.Protocol != localmodel.Anthropic || w.sessionKeys[p].Value != "" {
-		toolButton(c, desktopIcon, "用于自定义模式").Disabled(w.homeTask.busy() || w.modelTask.busy()).OnClick(func() {
-			w.setMode(localWorkspaceMode)
-			w.page = homePage
-			w.activateModel(p)
-		})
-		return
-	}
 	toolButton(c, desktopIcon, "用于自定义模式").Disabled(w.homeTask.busy() || w.modelTask.busy()).OnClick(func() {
-		w.page = homePage
 		w.setMode(localWorkspaceMode)
-		w.activeChoice = modelPrefs{}
-		authenticated := w.modelKey.Value != ""
-		w.modelKey.clear()
-		if authenticated || w.draft.Base != base || !w.hasCatalog() || !slices.Contains(w.catalogModels, p.Model) {
-			w.invalidateCatalog()
-			w.draft.Base = base
-			w.fetchWorkspaceModels(p.Model)
-			return
-		}
-		w.draft.Model = p.Model
+		w.activateModel(p)
+		w.backHome()
 	})
 }
 
-func (w *window) refreshCatalog() { w.fetchWorkspaceModels("") }
-
-func (w *window) fetchWorkspaceModels(requested string) {
+func (w *window) refreshCatalog() {
 	w.useCustomModel()
 	w.catalogElapsed = 0
 	w.catalogBase, w.catalogModels = "", nil
@@ -106,15 +86,7 @@ func (w *window) fetchWorkspaceModels(requested string) {
 		if err != nil {
 			return func() { w.catalogModels, w.catalogBase, w.draft.Model = nil, "", "" }, err
 		}
-		if requested != "" {
-			if !slices.Contains(ids, requested) {
-				return func() {
-					w.catalogElapsed = elapsed
-					w.catalogModels, w.catalogBase = ids, base
-				}, errors.New("目录中没有这个模型，请重新选择。")
-			}
-			p.Model = requested
-		} else if !slices.Contains(ids, p.Model) {
+		if !slices.Contains(ids, p.Model) {
 			p.Model = ids[0]
 		}
 		p.Base = base
@@ -146,6 +118,7 @@ func (w *window) stopLocalWorkspace() {
 				}
 				w.closeWorkspaceWindow(localWorkspace)
 				w.homeTask.notice = "后台已停止。"
+				w.onModeSelected()
 			}
 		}, cmp.Or(stopErr, checkErr)
 	})
@@ -265,6 +238,11 @@ func (w *window) doLocalWorkspace(browser bool) {
 					w.catalogBase, w.catalogModels, w.catalogElapsed = "", nil, 0
 				} else {
 					delete(w.checked, route.choice)
+					for p := range w.pickerCatalogs {
+						if p.Base == route.choice.Base && p.Protocol == route.choice.Protocol && w.sessionKeys[p] == route.key {
+							delete(w.pickerCatalogs, p)
+						}
+					}
 					if route.choice.Protocol == magpieProtocol {
 						w.gateway.ids, w.gateway.elapsed = nil, 0
 					}

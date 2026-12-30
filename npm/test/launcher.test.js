@@ -6,6 +6,7 @@ const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const execute = require('node:util').promisify(execFile);
 const { version } = require('../package.json');
+const { verifyRuntime, runtimePaths } = require('../scripts/runtime');
 const pkg = path.resolve(__dirname, '..');
 
 test('packed global launcher extracts atomically, verifies reuse and routes updates', async (t) => {
@@ -13,17 +14,27 @@ test('packed global launcher extracts atomically, verifies reuse and routes upda
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
   const env = { ...process.env, HOME: work, npm_config_offline: 'true', npm_config_update_notifier: 'false', npm_config_prefix: path.join(work, 'prefix'), npm_config_cache: path.join(work, 'npm-cache') };
   const options = { cwd: pkg, env, encoding: 'utf8' };
-  const [packed] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', work], options));
-  assert.deepEqual(packed.files.map(f => f.path).filter(name => name.startsWith('assets/')).sort(), [
-    'assets/CS-Manager-darwin-arm64.zip', 'assets/cs-manager-linux-x64', 'assets/cs-manager-win32-x64.exe'
-  ]);
-  execFileSync('npm', ['install', '-g', '--offline', '--no-audit', '--no-fund', path.join(work, packed.filename)], options);
+  let tarball = process.env.CS_MANAGER_TARBALL;
+  if (tarball === undefined) {
+    const [packed] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', work], options));
+    tarball = path.join(work, packed.filename);
+  }
+  assert.ok(path.isAbsolute(tarball), 'CS_MANAGER_TARBALL must be an absolute path');
+  assert.equal(path.basename(tarball), `zhuyan-tech-cs-manager-${version}.tgz`);
+  const entries = execFileSync('tar', ['-tzf', tarball], options).trimEnd().split('\n');
+  assert.deepEqual(entries.sort(), [
+    'README.md', 'bin/cs-manager.js', 'package.json',
+    'assets/CS-Manager-darwin-arm64.zip', 'assets/cs-manager-linux-x64', 'assets/cs-manager-win32-x64.exe',
+    ...runtimePaths
+  ].map(file => 'package/' + file).sort());
+  execFileSync('npm', ['install', '-g', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', tarball], options);
   const bin = path.join(env.npm_config_prefix, 'bin/cs-manager');
   const launches = await Promise.all(Array.from({ length: 4 }, () => execute(bin, ['--version'], options)));
   for (const launch of launches) assert.equal(launch.stdout.trim(), version);
   const cache = path.join(work, 'Library/Caches/com.cretu.cs-manager.npm');
   const modules = execFileSync('npm', ['root', '--global'], options).trim();
   const installed = path.join(modules, '@zhuyan-tech/cs-manager');
+  verifyRuntime(path.join(installed, 'assets/runtime'));
   const zip = path.join(installed, 'assets/CS-Manager-darwin-arm64.zip');
   const archive = fs.readFileSync(zip);
   const cacheKey = data => version + '-' + createHash('sha256').update(data).digest('hex');
@@ -54,6 +65,9 @@ case "$1" in
     printf '"%s"\n' "$RELEASE";;
   install)
     printf '%s\n' "$CS_MANAGER_NPM_MANAGED" "$@" > "$LOG"
+    if [ "$RELEASE" = 999.0.0 ]; then
+      printf '%s\n' 'if (process.argv[2] !== "--version") process.exit(2); console.log("999.0.0");' > "$GLOBAL_MODULES/@zhuyan-tech/cs-manager/bin/cs-manager.js"
+    fi
     printf '{"name":"@zhuyan-tech/cs-manager","version":"%s"}\n' "$RELEASE" > "$GLOBAL_MODULES/@zhuyan-tech/cs-manager/package.json";;
   *) exit 1;;
 esac
@@ -67,6 +81,8 @@ esac
     assert.match(execFileSync(bin, ['update'], isolated(release)), /同版本或更高版本/);
   }
   assert.equal(fs.existsSync(log), false);
+  // A changed package.json alone must not be mistaken for a successful update.
+  await assert.rejects(execute(bin, ['self-update'], isolated('998.0.0')), /运行版本校验失败/);
   assert.match(execFileSync(bin, ['self-update'], isolated('999.0.0')), /已安装 CS Manager 999.0.0/);
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [
     '1', 'install', '--global', '--ignore-scripts', '--registry=https://registry.npmjs.org', '@zhuyan-tech/cs-manager@999.0.0'

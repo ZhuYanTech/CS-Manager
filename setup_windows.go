@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -81,10 +82,50 @@ func initUbuntu(ctx context.Context, name string) error {
 }
 
 func setupWindows(stage, distro string, progress func(string)) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	return installPinned(context.Background(), distro, updateState{WSLStage: stage}, func(_ int, detail string) { progress(detail) })
+}
+
+func installPinned(ctx context.Context, distro string, before updateState, progress func(int, string)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	ops := setupSteps{save: savePending, enable: enableHost, install: installUbuntu, ready: func(c context.Context) bool { _, err := runWSL(c, "--status"); return err == nil }, list: func(c context.Context) ([]string, error) { return wsl.List(c, runWSL) }, init: initUbuntu, deploy: func(c context.Context, d string) error { return wsl.Deploy(c, runWSL, d) }, launch: launchOriginal}
-	return ops.run(ctx, stage, distro, progress)
+	report := installReport(progress)
+	upload := func(ctx context.Context, args ...string) ([]byte, error) {
+		f, err := os.CreateTemp("", "cs-manager-linux-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(f.Name())
+		defer f.Close()
+		if err := stageLinux(ctx, f, report); err != nil {
+			return nil, err
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			return nil, err
+		}
+		report.send(85, "正在将官方安装包传入 WSL2")
+		// WSL must read the unchanged binary stream over stdin, never use a
+		// Windows file path or a user-provided value inside the shell script.
+		out, err := runWSLWithInput(ctx, f, args...)
+		if err == nil {
+			report.send(95, "正在检查 WSL2 安装状态")
+		}
+		return out, err
+	}
+	ops := setupSteps{
+		save: savePending, enable: enableHost, install: installUbuntu,
+		ready: func(c context.Context) bool { _, err := runWSL(c, "--status"); return err == nil },
+		list:  func(c context.Context) ([]string, error) { return wsl.List(c, runWSL) },
+		init:  initUbuntu, deploy: func(c context.Context, d string) error { return wsl.Deploy(c, runWSL, d, upload) },
+	}
+	step := 0
+	message, err := ops.run(ctx, before.WSLStage, distro, func(text string) {
+		step += 2
+		report.send(step, text)
+	})
+	if err == nil && message == installSucceeded {
+		report.send(100, message)
+	}
+	return message, err
 }
 func stopWindows(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

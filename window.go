@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -14,15 +13,16 @@ import (
 )
 
 const (
-	homePage     = "Claude Science"
-	modelsPage   = "模型配置"
-	localPage    = "本机服务"
-	versionsPage = "安装管理"
-	aboutPage    = "管理器更新"
+	homePage   = "Claude Science"
+	modelsPage = "模型配置"
+	aboutPage  = "系统更新"
 )
 
 type window struct {
 	macLauncher
+	managerUpdates
+	modelPicker
+	setup                            installFlow
 	win                              *mygo.Window
 	post                             func(func())
 	page, confirm, toast             string
@@ -137,29 +137,6 @@ var (
 	editIcon    = navIcon("M4 16 17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1z M14 6l4 4")
 )
 
-func (w *window) navigation(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(180).FillHeight().Shrink(0).Background(t.Surface).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
-		ui.Text(c, "CS Manager").FontSize(18).Bold().Padding(24, 18, 12, 18)
-		if ui.Sidebar(c, &w.page, func() {
-			if runtime.GOOS == "darwin" {
-				ui.SidebarItem(c, homePage, backIcon, "返回首页").Padding(9, 8)
-			} else {
-				ui.SidebarItem(c, homePage, scienceIcon, homePage).Padding(9, 8)
-			}
-			ui.SidebarItem(c, modelsPage, modelsIcon, modelsPage).Padding(9, 8)
-			if runtime.GOOS == "darwin" {
-				ui.SidebarItem(c, localPage, serviceIcon, localPage).Padding(9, 8)
-				ui.SidebarItem(c, versionsPage, scienceIcon, versionsPage).Padding(9, 8)
-			}
-			ui.SidebarItem(c, aboutPage, updateIcon, aboutPage).Padding(9, 8)
-		}).FillWidth().Grow(1).Gap(4).Label("导航").Changed() {
-			w.confirm = ""
-
-		}
-	})
-}
-
 func heading(c *ui.Context, title string) {
 	ui.Text(c, title).Role(ui.RoleHeading).FontSize(24).Bold().Grow(1)
 }
@@ -170,35 +147,12 @@ func (w *window) view(c *ui.Context) {
 		c.Toast(w.toast)
 		w.toast = ""
 	}
-	w.platformView(c)
-}
-
-func (w *window) sidebarView(c *ui.Context) {
-	ui.Row(c).Fill().Background(c.Theme().Background).Children(func() {
-		w.navigation(c)
-		w.pageBody(c)
-	})
-}
-
-func (w *window) pageBody(c *ui.Context) {
-	ui.Column(c.Key(w.page)).Grow(1).FillHeight().MinWidth(0).AlignItems(ui.Center).Children(func() {
-		if w.page == modelsPage && w.sourceTab == libraryTab && w.library.edit == nil && w.library.loadErr == nil {
-			ui.Column(c.Key("models")).Fill().MaxWidth(800).Padding(24, 24, 0).Gap(16).Children(func() { w.modelView(c) })
-			return
-		}
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(800).AlignSelf(ui.Center).Padding(24).Gap(20).Children(func() {
-				switch w.page {
-				case modelsPage:
-					w.modelView(c)
-				case aboutPage:
-					w.about(c)
-				default:
-					w.home(c)
-				}
-			})
-		})
-	})
+	if w.page == "" || w.page == homePage {
+		w.home(c)
+	} else {
+		w.settings(c)
+	}
+	w.updatePrompt(c)
 }
 
 var managerInitialPath = installedPath

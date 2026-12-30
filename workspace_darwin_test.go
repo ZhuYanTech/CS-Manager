@@ -27,14 +27,14 @@ func TestLocalWorkspaceShowsActionsForCurrentModelCatalog(t *testing.T) {
 		}
 	}
 	assertNoChat(t, screen)
-	openSettingsPane(t, screen, "本机服务")
-	check("获取模型", true)
+	check("前往设置", true)
+	clickControl(t, screen, ui.RoleButton, "前往设置")
+	if !screen.HasText("系统配置") || screen.HasText("安装管理") || screen.HasText("本机服务") {
+		t.Fatal("expected single settings page", screen.Texts())
+	}
 	backToLauncher(t, screen)
 	check("启动 APP", false)
 	check("启动网页端", false)
-	openSettingsPane(t, screen, "安装管理")
-	check("选择应用…", true)
-	backToLauncher(t, screen)
 	w.catalogBase = w.draft.Base
 	w.catalogModels = []string{"local-test-model"}
 	w.draft.Model = w.catalogModels[0]
@@ -109,14 +109,14 @@ func TestSavedWorkspaceKeepsControlsReachableAtMinimumSize(t *testing.T) {
 	p := workspacePrefs{Base: "http://127.0.0.1:3425", Model: "test-model"}
 	w := window{page: homePage, ready: true, state: updateState{Installed: pinnedSource(), DetectedPath: "/Applications/Claude Science.app"}, workspaceMode: localWorkspaceMode, draft: p, saved: p,
 		workspace: workspaceState{Configured: true, Running: true, Model: p.Model}}
-	screen := ui.NewTester(w.view, 690, 480)
+	screen := legacyConnectionTester(&w)
 	screen.SetDark(true)
-	openSettingsPane(t, screen, "本机服务")
 	field, ok := screen.AccessByRole(ui.RoleTextField, "模型 ID")
 	if !ok || field.Value != p.Model || field.Offscreen || !screen.HasText("Base URL") || !screen.HasText("API Key") {
 		t.Fatal("saved connection fields must remain visible", field, screen.Texts())
 	}
-	backToLauncher(t, screen)
+	screen = ui.NewTester(w.view, 690, 480)
+	screen.SetDark(true)
 	w.draft.Base = "http://127.0.0.1:3426"
 	screen.Frame()
 	if b, ok := screen.AccessByRole(ui.RoleButton, "启动 APP"); !ok || !b.Disabled {

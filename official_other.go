@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/ZhuYanTech/CS-Manager/internal/linuxcs"
-	"github.com/ZhuYanTech/CS-Manager/internal/linuxrelease"
 	"golang.org/x/sys/unix"
 )
 
@@ -102,17 +101,14 @@ func (s *updateState) setLinuxRelease(version string) {
 	}
 }
 
-func checkOfficial(ctx context.Context, app string) (updateState, error) {
-	s := linuxStatus(ctx, app, "")
-	if !s.ChannelAvailable {
-		return s, nil
-	}
-	r, err := linuxrelease.Latest(ctx)
-	if err == nil {
-		s.setLinuxRelease(r.Version)
-	}
-	return s, err
+func localInstallState(app string) (updateState, error) {
+	return checkOfficial(context.Background(), app)
 }
+
+func checkOfficial(ctx context.Context, app string) (updateState, error) {
+	return linuxStatus(ctx, app, scienceVersion), ctx.Err()
+}
+
 func ensureDeps(ctx context.Context) error {
 	h := linuxInfo()
 	if len(h.Missing) == 0 {
@@ -158,6 +154,9 @@ func linuxAction(action, p string) error {
 	case "stop":
 		return linuxcs.Stop(ctx, p)
 	case "start", "launch":
+		if v, _, _ := linuxcs.Status(ctx, p); v != scienceVersion {
+			return errors.New("请先安装官方 Claude Science " + scienceVersion)
+		}
 		if h := linuxInfo(); h.SandboxIssue != "" {
 			return errors.New(h.SandboxIssue)
 		}
@@ -166,6 +165,28 @@ func linuxAction(action, p string) error {
 	return errors.New("未知 Linux 操作")
 }
 func installOfficial(ctx context.Context, p, expected string) (string, error) {
+	if expected != "" && expected != scienceVersion {
+		return "", errors.New("仅支持官方 Claude Science " + scienceVersion)
+	}
+	return installLinux(ctx, p, nil, nil)
+}
+
+func installPinned(ctx context.Context, p string, before updateState, progress func(int, string)) (string, error) {
+	report := installReport(progress)
+	dest, err := installLinux(ctx, p, &before, report)
+	if err != nil {
+		return "", err
+	}
+	v, _, _ := linuxcs.Status(ctx, dest)
+	if v != scienceVersion {
+		return "", errors.New("无法确认已安装的 Claude Science 版本")
+	}
+	report.send(100, installSucceeded)
+	return "", nil
+}
+
+func installLinux(ctx context.Context, p string, before *updateState, report installReport) (string, error) {
+	report.send(2, "正在检查本机安装")
 	if runtime.GOARCH != "amd64" {
 		return "", errors.New("官方清单目前只提供 Linux x64")
 	}
@@ -195,29 +216,28 @@ func installOfficial(ctx context.Context, p, expected string) (string, error) {
 		if p == "" {
 			return nil
 		}
+		if p == dest {
+			info, err := os.Lstat(p)
+			if err != nil || !info.Mode().IsRegular() {
+				return errors.New("安装位置不是普通文件，请检查目录")
+			}
+		}
 		v, active, err := linuxcs.Status(ctx, p)
 		if err != nil || active == nil || *active {
 			return errors.New("后台正在运行或状态未知，请先确认已停止")
 		}
-		if expected != "" {
-			cmp, e := compareVersions(v, expected)
-			if e != nil || cmp >= 0 {
-				return errors.New("当前版本已是目标版本或更高版本")
-			}
+		if before != nil && before.Installed.Version != v {
+			return errors.New("安装状态已变化，请刷新")
+		}
+		if cmp, e := compareVersions(v, scienceVersion); e != nil || cmp >= 0 {
+			return errors.New("当前版本无法识别，或已为目标版本及更高版本")
 		}
 		return nil
 	}
-	r, e := linuxrelease.Latest(ctx)
-	if e != nil {
-		return "", e
-	}
-	if expected != "" && expected != r.Version {
-		return "", errors.New("发布版本已经变化，请刷新")
-	}
-	expected = r.Version
 	if e = idle(); e != nil {
 		return "", e
 	}
+	report.send(10, "正在检查系统依赖")
 	if e = ensureDeps(ctx); e != nil {
 		return "", e
 	}
@@ -226,7 +246,10 @@ func installOfficial(ctx context.Context, p, expected string) (string, error) {
 		return "", e
 	}
 	defer os.Remove(f.Name())
-	e = linuxrelease.Fetch(ctx, r, f)
+	e = stageLinux(ctx, f, report)
+	if e == nil {
+		e = f.Chmod(0700)
+	}
 	ce := f.Close()
 	if e != nil {
 		return "", e
@@ -234,10 +257,20 @@ func installOfficial(ctx context.Context, p, expected string) (string, error) {
 	if ce != nil {
 		return "", ce
 	}
+	report.send(90, "正在安装 Claude Science")
 	if e = idle(); e != nil {
 		return "", e
 	}
-	if e = os.Rename(f.Name(), dest); e != nil {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if p == dest {
+		e = os.Rename(f.Name(), dest)
+	} else {
+		// Never replace a file that appeared after confirmation.
+		e = os.Link(f.Name(), dest)
+	}
+	if e != nil {
 		return "", e
 	}
 	return dest, nil

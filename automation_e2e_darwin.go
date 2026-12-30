@@ -181,7 +181,7 @@ func init() {
 	if os.Getenv("CS_MANAGER_E2E_COMPACT_DARK") == "1" {
 		mygo.Theme.SetSource(mygo.ThemeDark)
 		mygo.App.OnWindowCreated(func(win *mygo.Window) {
-			win.SetSize(690, 480)
+			win.SetSize(620, 444)
 		})
 	}
 }
