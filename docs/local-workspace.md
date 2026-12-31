@@ -127,6 +127,7 @@ Windows 主机负责订阅请求，模型目录、消息、附图和工具结果
 | --- | --- |
 | 已登录但没有模型 | 确认主机当前用户的官方 Codex 能看到 ChatGPT 登录。管理器使用默认用户目录，不继承自定义 `CODEX_HOME`。切换账号后重新点「测试连接」。 |
 | 有绿点，首页仍显示「暂无可用模型」 | 检查当前目录是否仍包含已保存的模型和推理强度。重新选择后点「设为首选」。Windows 和 Linux 的自定义项目只支持 ChatGPT。 |
+| Mac 自定义模式下 Modal 报 `helper found itself unconfined` | 旧版沙箱只保护了工作区主目录，部分辅助进程检查的却是 macOS 账户主目录。保存工作并停止旧自定义后台，退出旧管理器，用修复版重新启动自定义模式。管理器会重建运行组件并保留项目。若仍报错，请保留沙箱设置并检查后台日志，无需重置 Modal 密钥。 |
 | 找不到启动按钮或提示沙盒不可用 | 确认安装了官方 0.1.76 Linux x64 程序，在运行 Science 的 Linux 环境检查 bubblewrap、socat 和用户命名空间。使用普通用户启动，Linux 桌面需有默认浏览器。 |
 | WSL2 断开或完全退出管理器 | 重新打开管理器，确认原发行版和首选模型，待模型目录刷新后点「启动自定义模式」尝试重连。若提示后台配置不同，请先停止空闲的自定义后台。 |
 | 点击「重新打开」仍是旧模型 | 该按钮复用当前后台。确认任务结束后，停止自定义后台并按新配置启动。 |
@@ -268,6 +269,15 @@ CS_MANAGER_E2E=entries go test -count=1 -v ./tests/managere2e
 ```sh
 CS_MANAGER_E2E=download go test -count=1 -v ./tests/managere2e
 CS_MANAGER_E2E=download CS_MANAGER_E2E_SOURCE="/Applications/Claude Science.app" go test -count=1 -v ./tests/managere2e
+```
+
+### Mac 上的 Modal 沙箱
+
+需要官方 0.1.76 和已安装的 Modal 计算环境。测试在临时工作区复制该环境，运行官方辅助进程。未隔离时应在读取凭据前退出，隔离后应到达认证步骤并因输入为空退出。测试还会检查普通分析进程的只读目录授权不会传给云计算进程。整个过程不传入令牌，不提交云任务。
+
+```sh
+CS_TEST_MODAL_ENV="$HOME/Library/Application Support/CS Manager/escape-workspace/home/.claude-science/conda/envs/compute-provider-modal" \
+  go test -count=1 -v -run '^TestManagerModalSandbox$' .
 ```
 
 ### Mac 离线安装

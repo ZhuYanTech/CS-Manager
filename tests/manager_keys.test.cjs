@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-test('only a validated Manager home selects native file-only encryption', {skip: process.platform !== 'darwin'}, t => {
+test('validated macOS homes isolate sandbox grants and private encryption keys', {skip: process.platform !== 'darwin'}, t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'manager-keys-')));
   const env = {...process.env};
   t.after(() => {
@@ -31,7 +31,26 @@ test('only a validated Manager home selects native file-only encryption', {skip:
   assert.throws(() => runtime.configure(), /ENOENT/);
   assert.equal(runtime.fileKeysOnly(dir), false);
   fs.writeFileSync(path.join(home, '.cs-manager-escape-home'), 'CS Manager isolated Escape data\n', {mode: 0o600});
+  delete process.env.CS_MANAGER_ACCOUNT_HOME;
+  assert.throws(() => runtime.configure(), /Missing macOS account home/);
+  for (const invalid of ['/', home, dir]) {
+    process.env.CS_MANAGER_ACCOUNT_HOME = invalid;
+    assert.throws(() => runtime.configure(), /Invalid macOS account home/);
+  }
+  process.env.CS_MANAGER_ACCOUNT_HOME = root;
   runtime.configure();
+  assert.equal(process.env.CS_MANAGER_ACCOUNT_HOME, undefined);
+  assert.equal(process.env.HOME, home);
+  assert.equal(runtime.accountHome, root);
+  assert.throws(() => runtime.validateSandbox({isAvailable: () => false}), /sandbox unavailable/);
+  assert.doesNotThrow(() => runtime.validateSandbox({isAvailable: () => true}));
+  const grant = path.join(root, 'shared files');
+  const stage = path.join(dir, 'stage');
+  assert.deepEqual(runtime.readHomes({
+    homeDenySpellings: [home],
+    homeReadReallows: [root, home, grant, stage, root + '-other/file'],
+    homeReadLinkFaces: [grant, stage]
+  }), [[root, [grant], [grant]], [home, [stage], [stage]]]);
   assert.equal(process.env.CS_RELEASE_VALIDATION_HOME, undefined);
   assert.equal(runtime.fileKeysOnly(dir), true);
   assert.throws(() => runtime.fileKeysOnly(home), /Unexpected/);

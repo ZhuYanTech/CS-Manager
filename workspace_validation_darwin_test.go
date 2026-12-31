@@ -101,12 +101,20 @@ func checkWorkspaceCLI(ctx context.Context, app string, status daemonStatus, ano
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	home := filepath.Dir(status.DataDir)
-	out, err := workspaceCommand(ctx, cli, home, "status").Output()
+	statusCmd, err := workspaceCommand(ctx, cli, home, "status")
+	if err != nil {
+		return err
+	}
+	out, err := statusCmd.Output()
 	var check daemonStatus
 	if err != nil || json.Unmarshal(out, &check) != nil || !check.Running || check.Port != status.Port {
 		return errors.New("CLI 状态与隔离后台不符")
 	}
-	out, err = workspaceCommand(ctx, cli, home, "url").Output()
+	urlCmd, err := workspaceCommand(ctx, cli, home, "url")
+	if err != nil {
+		return err
+	}
+	out, err = urlCmd.Output()
 	if err != nil {
 		return errors.New("CLI 未返回本地链接")
 	}

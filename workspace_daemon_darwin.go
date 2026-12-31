@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"time"
 )
 
-func workspaceEnv(home string) []string {
+func workspaceEnv(home, accountHome string) []string {
 	path := "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	return []string{
 		"HOME=" + home,
@@ -28,6 +29,7 @@ func workspaceEnv(home string) []string {
 		"XDG_CACHE_HOME=" + filepath.Join(home, "cache"),
 		"XDG_DATA_HOME=" + filepath.Join(home, "share"),
 		"CS_MANAGER_HOME_ROOT=" + filepath.Dir(home),
+		"CS_MANAGER_ACCOUNT_HOME=" + accountHome,
 		"OPERON_DISABLE_TELEMETRY=1",
 		"OPERON_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"OPERON_DISABLE_WIRE_LIVENESS=1",
@@ -35,12 +37,18 @@ func workspaceEnv(home string) []string {
 	}
 }
 
-func workspaceCommand(ctx context.Context, cli, home string, args ...string) *exec.Cmd {
+func workspaceCommand(ctx context.Context, cli, home string, args ...string) (*exec.Cmd, error) {
+	// Python helpers launched without HOME resolve ~ from the uid. The sandbox
+	// must protect that directory even if the launcher inherited another HOME.
+	account, err := user.Current()
+	if err != nil || !filepath.IsAbs(account.HomeDir) || filepath.Clean(account.HomeDir) == "/" {
+		return nil, errors.New("无法确定 macOS 账户主目录，未启动工作区")
+	}
 	cmd := exec.CommandContext(ctx, cli, args...)
 	cmd.Dir = home
-	cmd.Env = workspaceEnv(home)
+	cmd.Env = workspaceEnv(home, account.HomeDir)
 	cmd.WaitDelay = time.Second
-	return cmd
+	return cmd, nil
 }
 
 type daemonStatus struct {
@@ -270,7 +278,10 @@ func startWorkspace(ctx context.Context, app, home string) (daemonStatus, error)
 	if info, err := log.Stat(); err != nil || !ownedRegularFile(info) || info.Mode().Perm()&0077 != 0 {
 		return status, errors.New("后台日志文件类型、所有者或权限异常")
 	}
-	cmd := workspaceCommand(context.Background(), cli, home, "serve", "--no-browser", "--host", "127.0.0.1", "--port", "0", "--sandbox-port", "0")
+	cmd, err := workspaceCommand(context.Background(), cli, home, "serve", "--no-browser", "--host", "127.0.0.1", "--port", "0", "--sandbox-port", "0")
+	if err != nil {
+		return status, err
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stderr = log
 	if err := ctx.Err(); err != nil {

@@ -4,7 +4,7 @@ const path = require('node:path');
 const {execFile} = require('node:child_process');
 const runFile = require('node:util').promisify(execFile);
 const resources = __dirname;
-let managerData;
+let managerData, accountHome;
 function managerHome(config, env) {
   const root = env.CS_MANAGER_HOME_ROOT;
   const home = config.managerHome;
@@ -32,6 +32,16 @@ function configure() {
       config.baseURL !== url.origin) throw Error('Expected a canonical loopback endpoint');
   const env = process.env;
   const home = managerHome(config, env);
+  if (process.platform === 'darwin') {
+    const dir = env.CS_MANAGER_ACCOUNT_HOME;
+    delete env.CS_MANAGER_ACCOUNT_HOME;
+    if (!dir || !path.isAbsolute(dir)) throw Error('Missing macOS account home');
+    const canonical = fs.realpathSync(dir);
+    if (canonical === '/' || canonical === home || canonical.startsWith(home + '/') ||
+        /[\x00-\x1f\x7f-\x9f]/.test(canonical) ||
+        !fs.statSync(canonical).isDirectory()) throw Error('Invalid macOS account home');
+    accountHome = canonical;
+  }
   // Linux and WSL use the exclusive lock held by the session supervisor.
   if (process.platform !== 'linux') holdStartupLease(home);
   delete env.CS_MANAGER_PROVIDER;
@@ -47,6 +57,27 @@ function configure() {
   Object.assign(env, {CS_LOCAL_MODE: '1', ANTHROPIC_BASE_URL: url.origin, CS_LOCAL_HOME: home,
     CS_LOCAL_DEFAULT_MODEL: config.model, CS_LOCAL_MODULE: path.join(resources, 'local-runtime.cjs'),
     CS_LOCAL_WEB_DIST: path.join(resources, 'local-web-dist')});
+}
+// The native helper only requires confinement when the sandbox is available.
+// Fail before provider initialization if the wrapper could not be armed.
+function validateSandbox(manager) {
+  if (!accountHome || manager?.isAvailable() !== true) throw Error('macOS sandbox unavailable');
+}
+// Seatbelt applies later rules first. Protect the account tree and apply its
+// grants before the private tree, so a grant above the workspace cannot open
+// the Manager home. Rebasing a private runtime grant onto the account would
+// expose unrelated data at the same relative path.
+function readHomes(policy) {
+  if (!accountHome) throw Error('Missing macOS account home');
+  const {homeDenySpellings, homeReadReallows, homeReadLinkFaces} = policy;
+  const isPrivate = p => homeDenySpellings.some(dir => p.startsWith(dir + '/'));
+  const isAccount = p => p.startsWith(accountHome + '/') && !homeDenySpellings.includes(p) && !isPrivate(p);
+  const reads = homeReadReallows.filter(isPrivate);
+  const links = homeReadLinkFaces.filter(isPrivate);
+  return [
+    [accountHome, homeReadReallows.filter(isAccount), homeReadLinkFaces.filter(isAccount)],
+    ...homeDenySpellings.map(dir => [dir, reads, links])
+  ];
 }
 // The detached server and its parent each initialize encryption. Only the
 // verified Manager home uses the CLI's private file store without a mirror.
@@ -146,4 +177,5 @@ function beginShutdown(registry) {
   return true;
 }
 function checkDispatch() { if (draining) throw Error('Daemon is shutting down'); }
-module.exports = {configure, fileKeysOnly, requireFreshKeys, beginShutdown, execute, checkDispatch, validateServe, pickFolder};
+module.exports = {configure, get accountHome() { return accountHome; }, readHomes, validateSandbox,
+  fileKeysOnly, requireFreshKeys, beginShutdown, execute, checkDispatch, validateServe, pickFolder};

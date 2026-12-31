@@ -105,6 +105,11 @@ func checkEntry(t *testing.T, entry []byte) {
 	for _, marker := range []string{
 		`function dbo(e,t=csRelease.fileKeysOnly(e)?null:Yfl(`,
 		`return g(y);csRelease.requireFreshKeys(e);if(t){`,
+		`await Y2a();await csRelease.validateSandbox(Nx)`,
+		`for(let [E,csReads,csLinks] of csRelease.readHomes(e)){`,
+		`[csRelease.accountHome,...i].some((kt)=>be.resolved.startsWith(kt+"/"))`,
+		`this._entryPy,"oneshot",this._providerPy,e,t,c?"1":"0"`,
+		`if(d===qOf)throw new Mx("provider_degraded","helper found itself unconfined`,
 		`e.post("/api/preferences/choose-folder",{preHandler:mN},csRelease.pickFolder)`,
 		`if(process.env.CS_LOCAL_MODE==="1")throw Error("Stop this workspace from CS Manager");if(!await ag(e)){if(zk())`,
 	} {
@@ -115,7 +120,7 @@ func checkEntry(t *testing.T, entry []byte) {
 	if !bytes.Contains(entry, []byte("Directory is not under $HOME or a granted root.")) {
 		t.Fatal("missing native path grant check")
 	}
-	checkNormalizedEntry(t, entry, "enc", "Ft", "8f41c62cb3740b0e50a23b65937a928b0d62882db62774cee9ae908f1f57501a")
+	checkNormalizedEntry(t, entry, "enc", "Ft", "2b5c26ee544dbac50eb21b639191c56676c68c24117aaf0d828e620a6eb6f50b")
 }
 
 // Compression can vary between zlib implementations. Undo that one encoding

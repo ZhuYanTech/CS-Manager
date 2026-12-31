@@ -28,10 +28,21 @@ func cliSource(source string) (string, error) {
 		insert(`e.get("/api/preferences/host-home",{preHandler:mN},()=>({path:FNn.homedir()})),`, local+`&&e.post("/api/preferences/choose-folder",{preHandler:mN},csRelease.pickFolder),`),
 		edit{script, `${` + local + `?` + helper + ".nonceScript():`" + script + "`}"},
 		edit{`oLt=aLt.homedir();`, `oLt=` + local + `?process.env.CS_LOCAL_HOME:aLt.homedir();`},
+
 		edit{`_effectiveEffort(){let e=this.state.effort??void 0`, `_effectiveEffort(){let e=this.state.effort??(` + local + `?` + helper + `.defaultEffort(De()):void 0)`},
 		edit{`models_source:Uo(["last_good","fallback"])`, `models_source:Uo(["last_good","fallback","local_api"])`},
 		edit{`model_list_source:bc("selector")`, `model_list_source:Uo(["selector","local_api"])`},
 		insert(`function sE(e,t){`, `if(`+local+`&&!BVl(e??""))return 8192;`),
+
+		// The macOS read policy normally protects only os.homedir(), which
+		// points at Manager's private HOME. Keep the native path checks, rule
+		// encoder and profile limits for both trees, without aliasing them.
+		insert(`t.value="sandbox-init";try{await Y2a()`, `;await csRelease.validateSandbox(Nx)`),
+		edit{`i.some((kt)=>be.resolved.startsWith(kt+"/"))`, `[csRelease.accountHome,...i].some((kt)=>be.resolved.startsWith(kt+"/"))`},
+		edit{`i.some((Ze)=>Se.startsWith(Ze+"/"))`, `[csRelease.accountHome,...i].some((Ze)=>Se.startsWith(Ze+"/"))`},
+		edit{`for(let E of e.homeDenySpellings){`, `for(let [E,csReads,csLinks] of csRelease.readHomes(e)){`},
+		edit{`for(let A of e.homeReadReallows){let N=`, `for(let A of csReads){let N=`},
+		edit{`for(let A of e.homeReadLinkFaces){let N=`, `for(let A of csLinks){let N=`},
 
 		// Local workspaces skip automatic environment setup and upstream updates.
 		insert(`function YNn(e){`, `if(`+local+`)return;`),
