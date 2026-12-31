@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // Exercise the complete handoff with synthetic installation and upload
@@ -22,6 +24,9 @@ func TestWSLRelayHandoff(t *testing.T) {
 		t.Setenv(key, "never-forward")
 	}
 	list := func(_ context.Context, args ...string) ([]byte, error) {
+		if len(args) == 6 && slices.Equal(args[:5], []string{"--distribution", distro, "--exec", "/bin/sh", "-c"}) {
+			return []byte("ready"), nil
+		}
 		if !slices.Equal(args, []string{"--list", "--verbose"}) {
 			t.Fatalf("unexpected list %v", args)
 		}
@@ -54,12 +59,50 @@ func TestWSLRelayHandoff(t *testing.T) {
 			cmd.Args[8] == "" || cmd.Args[8] != upload.Args[8] || cmd.Args[9] != fmt.Sprintf("%x", sha256.Sum256(payload)) {
 			t.Fatal("unbound or mismatched WSL arguments")
 		}
-		if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow || strings.Contains(strings.Join(cmd.Env, "\n"), "never-forward") {
+		if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 || strings.Contains(strings.Join(cmd.Env, "\n"), "never-forward") {
 			t.Fatal("unsafe process environment")
 		}
 	}
 	c, err = prepareWSLRelay(t.Context(), system, distro, payload, list, func(*exec.Cmd) error { return errors.New("private details") })
 	if err == nil || c != nil || strings.Contains(err.Error(), "private details") {
 		t.Fatal("unsanitized deployment failure")
+	}
+}
+
+func TestBackgroundCommandsAvoidConsole(t *testing.T) {
+	for _, cmd := range []*exec.Cmd{
+		npmCommand(t.Context(), "root", "--global"),
+		managerCommand(t.Context(), "wsl.exe", "--status"),
+		managerCommand(t.Context(), "powershell.exe", "-NoProfile"),
+	} {
+		if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+			t.Fatalf("%q could allocate a console", cmd.Path)
+		}
+	}
+}
+
+func TestWSLRelayUsesExplicitManagedAccount(t *testing.T) {
+	const name = "Ubuntu-24.04"
+	probe := func(_ context.Context, args ...string) ([]byte, error) {
+		switch {
+		case slices.Equal(args, []string{"--list", "--verbose"}):
+			return []byte("* " + name + "    Running    2"), nil
+		case len(args) == 6 && slices.Equal(args[:3], []string{"--distribution", name, "--exec"}):
+			return []byte("user"), nil
+		case len(args) == 8 && slices.Equal(args[:5], []string{"--distribution", name, "--user", "csmanager", "--exec"}):
+			return []byte("ready"), nil
+		}
+		t.Fatal("unexpected call during relay startup", args)
+		return nil, nil
+	}
+	var upload *exec.Cmd
+	cmd, err := prepareWSLRelay(t.Context(), `C:\Windows\System32`, name, []byte("fixture"), probe, func(c *exec.Cmd) error { upload = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*exec.Cmd{upload, cmd} {
+		if c == nil || len(c.Args) != 12 || !slices.Equal(c.Args[1:6], []string{"--distribution", name, "--user", "csmanager", "--exec"}) {
+			t.Fatal("account mismatch", c)
+		}
 	}
 }

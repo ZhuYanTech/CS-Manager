@@ -43,7 +43,9 @@ func (w *window) launchRequested()        {}
 func (w *window) refreshOnOpen() {
 	w.portable = &portableLauncher{start: openPortable, stop: stopPortable, browse: openBrowser}
 	w.subscription = &subscriptionSource{scan: func(ctx context.Context) (chatgpt.Catalog, error) { return chatgpt.Discover(ctx, nil) }}
-	w.refreshSubscription(true)
+	if runtime.GOOS != "windows" {
+		w.refreshSubscription(true)
+	}
 	w.refresh()
 }
 
@@ -59,7 +61,10 @@ func (w *window) onModeSelected() {
 	}
 }
 func (s *updateState) scienceReady() bool {
-	return s.Installed.Version == scienceVersion && s.WSLPending == ""
+	if s.WSLStage != "" {
+		return s.windowsReady()
+	}
+	return s.Installed.Version == scienceVersion
 }
 func scanAfterInstall(target string) (func(*window), error) {
 	if runtime.GOOS == "linux" {
@@ -75,9 +80,6 @@ func scanAfterInstall(target string) (func(*window), error) {
 }
 
 func (w *window) installExtras(c *ui.Context) {
-	if w.state.WSLPending != "" {
-		footerButton(c.Key("cancel"), "取消部署", stopIcon, false).Disabled(w.homeTask.busy()).OnClick(func() { w.doWSL("cancel", w.path) })
-	}
 	if w.state.Running {
 		w.portableStop(c)
 	}
@@ -106,8 +108,10 @@ func (w *window) home(c *ui.Context) {
 	w.launchFrame(c, func(launchSpacing) {
 		if runtime.GOOS == "windows" {
 			w.distroPicker(c)
-		}
-		if w.installView(c) {
+			if !w.state.windowsReady() {
+				return
+			}
+		} else if w.installView(c) {
 			return
 		}
 		if w.workspaceMode == localWorkspaceMode {

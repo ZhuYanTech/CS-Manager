@@ -3,93 +3,161 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"syscall"
 	"time"
 
 	"github.com/ZhuYanTech/CS-Manager/internal/wsl"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-// Only the fixed Microsoft feature-install command requests elevation. Distro
-// registration and the CS workspace stay with the interactive Windows account.
-func enableHost(ctx context.Context) error {
-	dir, e := windows.GetSystemDirectory()
-	if e != nil {
-		return e
+func registryKeyExists(path string) (bool, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
 	}
-	ps := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
-	const script = `$ErrorActionPreference='Stop'; try { $p=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'wsl.exe') -ArgumentList '--install','--no-distribution' -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { if ($_.Exception.NativeErrorCode -eq 1223) { exit 1223 }; exit 1 }`
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if e = cmd.Run(); e != nil {
-		var exit *exec.ExitError
-		if errors.As(e, &exit) {
-			switch exit.ExitCode() {
-			case 3010:
-				return needsRestart
-			case 1223:
-				return errors.New("已取消 Windows 管理员授权，可稍后重新开始")
-			}
-		}
-		return errors.New("Windows 未完成 WSL 安装。请确认系统支持 WSL2、虚拟化已开启且允许管理员授权，再重试")
+	if err != nil {
+		return false, err
 	}
-	return nil
+	key.Close()
+	return true, nil
 }
 
-func installUbuntu(ctx context.Context) error {
-	dir, e := windows.GetSystemDirectory()
-	if e != nil {
-		return e
+// --status alone can succeed even when the virtual machine platform is absent.
+func hostReady(ctx context.Context) (bool, error) {
+	ok, err := registryKeyExists(`SYSTEM\CurrentControlSet\Services\vmcompute`)
+	if err != nil {
+		return false, errors.New("无法检查 Windows 虚拟机平台，请检查系统权限")
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(dir, "wsl.exe"), "--install", "-d", defaultDistro, "--no-launch")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := cmd.Run(); err != nil {
-		var ex *exec.ExitError
-		if errors.As(err, &ex) && ex.ExitCode() == 3010 {
+	if !ok {
+		return false, nil
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err = runWSL(probe, "--status")
+	if probe.Err() != nil {
+		return false, errors.New("WSL2 检测超时，请重新检测或检查 Windows 更新")
+	}
+	return err == nil, nil
+}
+
+func systemScript(ctx context.Context, script string) error {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	ps := filepath.Join(dir, "WindowsPowerShell", "v1.0")
+	cmd := managerCommand(ctx, filepath.Join(ps, "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "PSModulePath="+filepath.Join(ps, "Modules"))
+	return cmd.Run()
+}
+
+func setupError(ctx context.Context, err error, message string) error {
+	if ctx.Err() != nil {
+		return errors.New("准备超时，请检查网络和系统状态后重试")
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		switch exit.ExitCode() {
+		case 3010, 1641:
 			return needsRestart
+		case 1223:
+			return errors.New("已取消 Windows 管理员授权，可稍后重新开始")
+		default:
+			return fmt.Errorf("%s（代码 0x%08X）", message, uint32(exit.ExitCode()))
 		}
-		return errors.New("Ubuntu 安装未完成，请检查网络、系统更新和虚拟化设置，重启后可继续")
 	}
-	return nil
+	return errors.New(message)
 }
-func initUbuntu(ctx context.Context, name string) error {
-	names, err := wsl.List(ctx, runWSL)
-	if err != nil || !slices.Contains(names, name) {
-		return errors.New("未找到选定的 WSL2 发行版")
+
+// Only fixed Windows feature commands are elevated. Never run distro setup
+// as the administrator who answered UAC on behalf of the desktop user.
+func enableHost(ctx context.Context) error {
+	const script = `$ErrorActionPreference='Stop'
+function Enable-CSComponent($file, $arguments) {
+  $p = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) $file) -ArgumentList $arguments -WindowStyle Hidden -Verb RunAs -Wait -PassThru
+  if ($p.ExitCode -in 3010,1641) { $script:restart=$true }
+  elseif ($p.ExitCode -ne 0) { exit $p.ExitCode }
+}
+try {
+  if (Test-Path (Join-Path ([Environment]::SystemDirectory) 'wsl.exe')) {
+    Enable-CSComponent 'wsl.exe' @('--install','--no-distribution')
+  } else {
+    foreach ($feature in 'Microsoft-Windows-Subsystem-Linux','VirtualMachinePlatform') {
+      Enable-CSComponent 'dism.exe' @('/online','/enable-feature',"/featurename:$feature",'/all','/norestart','/quiet')
+    }
+  }
+  if ($script:restart) { exit 3010 }
+  exit 0
+} catch { if ($_.Exception.NativeErrorCode -eq 1223) { exit 1223 }; exit 1 }`
+	const servicing = `SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`
+	pending, _ := registryKeyExists(servicing)
+	if err := systemScript(ctx, script); err != nil {
+		return setupError(ctx, err, "WSL2 启用失败，请检查 Windows 更新和虚拟化设置")
 	}
-	dir, e := windows.GetSystemDirectory()
-	if e != nil {
-		return e
-	}
-	// Spawn with a visible console and inherited console handles so Ubuntu OOBE can prompt.
-	// os/exec substitutes NUL for nil stdio. Start-Process supplies console defaults.
-	ps := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
-	script := `$ErrorActionPreference='Stop'; $q='"'+$env:CS_MANAGER_INIT_DISTRO+'"';$p=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'wsl.exe') -ArgumentList ('-d '+$q+' --exec /bin/true') -PassThru -Wait;exit $p.ExitCode`
-	if name != defaultDistro {
-		return errors.New("请在该发行版的终端中完成普通 Linux 用户初始化，再继续部署")
-	}
-	child := exec.CommandContext(ctx, ps, "-NoProfile", "-Command", script)
-	child.Env = append(child.Environ(), "CS_MANAGER_INIT_DISTRO="+defaultDistro)
-	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err := child.Run(); err != nil {
-		return errors.New("Ubuntu 用户初始化尚未完成，请在 Ubuntu 窗口完成后重试")
+	// Some versions of wsl --install print a restart message but exit 0.
+	if now, _ := registryKeyExists(servicing); now && !pending {
+		return needsRestart
 	}
 	return nil
 }
 
-func setupWindows(stage, distro string, progress func(string)) (string, error) {
-	return installPinned(context.Background(), distro, updateState{WSLStage: stage}, func(_ int, detail string) { progress(detail) })
+func installUbuntu(ctx context.Context, web bool) error {
+	if err := wsl.CheckNewName(ctx, runWSL, defaultDistro); err != nil {
+		return err
+	}
+	args := []string{"--install", "-d", defaultDistro, "--no-launch"}
+	if web {
+		args = append(args, "--web-download")
+	} else {
+		args = append(args, "--version", "2")
+	}
+	if _, err := runWSL(ctx, args...); err != nil {
+		return setupError(ctx, err, "Ubuntu 安装失败，请检查网络、虚拟化设置和 WSL 更新")
+	}
+	return nil
+}
+
+// Older Store installations only stage the Appx with --no-launch. Use the
+// current account's signed Ubuntu launcher, never a PATH alias or a shell.
+const ubuntuLauncher = `$ErrorActionPreference='Stop'
+$pkg = Get-AppxPackage -Name 'CanonicalGroupLimited.Ubuntu24.04LTS' | Where-Object { $_.SignatureKind -eq 'Store' } | Select-Object -First 1
+if (!$pkg) { exit 2 }
+$exe = Join-Path $pkg.InstallLocation 'ubuntu2404.exe'
+if (!(Test-Path -LiteralPath $exe)) { exit 2 }
+`
+
+func registerUbuntu(ctx context.Context) (bool, error) {
+	// Never invoke the launcher over a WSL1 or in-progress registration.
+	if err := wsl.CheckNewName(ctx, runWSL, defaultDistro); err != nil {
+		return false, err
+	}
+	if err := systemScript(ctx, ubuntuLauncher+`& $exe install --root; exit $LASTEXITCODE`); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			return false, nil
+		}
+		return false, setupError(ctx, err, "Ubuntu 自动注册失败，请检查 WSL2 状态后重试")
+	}
+	return true, nil
+}
+
+func initUbuntu(ctx context.Context, name string, fresh bool) error {
+	return wsl.Initialize(ctx, runWSL, name, fresh, func(ctx context.Context) error {
+		return systemScript(ctx, ubuntuLauncher+`& $exe config --default-user csmanager; exit $LASTEXITCODE`)
+	})
 }
 
 func installPinned(ctx context.Context, distro string, before updateState, progress func(int, string)) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	report := installReport(progress)
+	report := installReport(progress).advancing()
 	upload := func(ctx context.Context, args ...string) ([]byte, error) {
+		report.send(checkScience, "正在获取 Claude Science 安装包")
 		f, err := os.CreateTemp("", "cs-manager-linux-*")
 		if err != nil {
 			return nil, err
@@ -112,16 +180,19 @@ func installPinned(ctx context.Context, distro string, before updateState, progr
 		return out, err
 	}
 	ops := setupSteps{
-		save: savePending, enable: enableHost, install: installUbuntu,
-		ready: func(c context.Context) bool { _, err := runWSL(c, "--status"); return err == nil },
-		list:  func(c context.Context) ([]string, error) { return wsl.List(c, runWSL) },
-		init:  initUbuntu, deploy: func(c context.Context, d string) error { return wsl.Deploy(c, runWSL, d, upload) },
+		save: savePending, restart: func(name string) error { return savePending("restart\n" + name) },
+		ready: hostReady, enable: enableHost, install: installUbuntu, register: registerUbuntu,
+		list: func(c context.Context) ([]string, error) { return wsl.List(c, runWSL) },
+		init: initUbuntu,
+		deploy: func(c context.Context, d string) error {
+			account, err := wsl.Runtime(c, runWSL, d)
+			if err != nil {
+				return err
+			}
+			return wsl.Deploy(c, account.Bind(runWSL), d, account.Bind(upload))
+		},
 	}
-	step := 0
-	message, err := ops.run(ctx, before.WSLStage, distro, func(text string) {
-		step += 2
-		report.send(step, text)
-	})
+	message, err := ops.run(ctx, before.WSLStage, distro, report)
 	if err == nil && message == installSucceeded {
 		report.send(100, message)
 	}
@@ -130,5 +201,9 @@ func installPinned(ctx context.Context, distro string, before updateState, progr
 func stopWindows(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return wsl.Stop(ctx, runWSL, name)
+	account, err := wsl.Runtime(ctx, runWSL, name)
+	if err != nil {
+		return err
+	}
+	return wsl.Stop(ctx, account.Bind(runWSL), name)
 }

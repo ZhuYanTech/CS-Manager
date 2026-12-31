@@ -14,7 +14,9 @@ cs-manager
 
 The manager package (about 42 MB) includes the launcher and all three manager builds. Installing or updating it does not download Claude Science. No npm sign-in is required.
 
-At first launch, CS Manager checks your local installation. Click **一键安装** to install Science or **一键更新** to upgrade an older release. Save your work, stop any running Science service and confirm. The manager shows progress and returns home when finished.
+On Windows, the **环境准备** page checks WSL2, Ubuntu or Debian, and Claude Science. Click **开始准备** to install missing components. If Windows requests a restart, reopen CS Manager with the same Windows account afterwards. Ubuntu setup runs in the background, including after an interrupted installation. The manager uses the existing ordinary default account when available. For an uninitialized Ubuntu distribution with a standard name, it creates a password-locked `csmanager` account without sudo privileges. No Ubuntu terminal, username or password is required. Existing distributions keep their default user. Once the checks pass, both launch modes are available.
+
+On macOS and Linux, click **一键安装** to install Science or **一键更新** to upgrade an older release. Before updating on any platform, save your work and stop any running Science service.
 
 Only after confirmation does the manager look for a local installer. If needed, it fetches the pinned `@zhuyan-tech/cs-runtime` files for your platform, falling back to Anthropic's fixed download URL if npm is unreachable. Windows and Linux share the Linux x64 executable. Installation stops if the file size or SHA-256 fails verification. See the [original files and checksums](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#原包校验与离线安装).
 

@@ -91,9 +91,12 @@ func (w *window) checkManager() {
 		if err != nil {
 			return w.managerCheckError(err)
 		}
-		installed, err := npmInstalledVersion(context.Background())
-		if err != nil {
-			return w.managerCheckError(err)
+		var installed string
+		if order, _ := compareVersions(v, strings.TrimSpace(buildVersion)); order > 0 {
+			installed, err = npmInstalledVersion(context.Background())
+			if err != nil {
+				return w.managerCheckError(err)
+			}
 		}
 		return func() {
 			w.npmInstalled = installed

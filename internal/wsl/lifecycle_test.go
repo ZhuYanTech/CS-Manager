@@ -94,9 +94,9 @@ func TestDeployRetry(t *testing.T) {
 
 func TestDeployFailures(t *testing.T) {
 	for _, tc := range []struct{ name, failure, message string }{
-		{"root user", ordinaryUser, "non-root default user"}, {"unsupported OS", aptDistro, "Debian or Ubuntu"},
+		{"root user", ordinaryUser, "普通用户"}, {"unsupported OS", aptDistro, "Debian 或 Ubuntu"},
 		{"apt failed", installPackages, "apt"}, {"old bubblewrap after apt", dependencies, "bubblewrap >= 0.8"},
-		{"invalid installed version", probe, "invalid version"},
+		{"invalid installed version", probe, "版本"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var rootRuns, installs int

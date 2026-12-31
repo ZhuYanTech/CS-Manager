@@ -18,7 +18,9 @@ func (w *window) selectDistro(s updateState, old string) {
 	if s.WSLPending != "" {
 		w.path = s.WSLPending
 	}
-	if w.path == "" && len(s.WSLLinux) > 0 {
+	if s.WSLStage == "distro" && s.WSLPending == "" && !slices.Contains(s.WSLLinux, old) {
+		w.path = defaultDistro
+	} else if w.path == "" && len(s.WSLLinux) > 0 {
 		w.path = s.WSLLinux[0]
 	}
 	w.syncDistro()
@@ -33,7 +35,7 @@ func (w *window) doWSL(action, name string) {
 
 		case "cancel":
 			err = savePending("")
-			msg = "已取消后续部署。"
+			msg = "已取消后续准备，已安装的组件会保留。"
 		case "launch":
 			progress("正在打开工作区…")
 			err = launchOriginal(name)
@@ -65,6 +67,12 @@ func serviceStatus(active *bool) string {
 
 func (w *window) syncDistro() {
 	w.state.DetectedPath = w.path
+	if w.state.WSLStage == "available" || w.state.WSLStage == "distro" {
+		w.state.WSLStage = "distro"
+		if slices.Contains(w.state.WSLLinux, w.path) {
+			w.state.WSLStage = "available"
+		}
+	}
 	w.state.Installed = appIdentity{}
 	w.state.Running = false
 	for _, i := range w.state.WSL {

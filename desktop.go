@@ -29,7 +29,7 @@ type menuAction func(id, label, page string, action func()) *mygo.MenuItem
 func (w *window) trayMenu(show func()) *mygo.Menu {
 	item := func(id, label, page string, action func()) *mygo.MenuItem {
 		return &mygo.MenuItem{ID: id, Label: label, Click: func(*mygo.MenuItem, *mygo.Window) {
-			if w.confirm == "" && page != "" {
+			if w.confirm == "" && page != "" && !w.preparingWindows() {
 				w.page = page
 				show()
 				if action != nil {
@@ -108,6 +108,15 @@ func (w *window) desktop() {
 			{Role: mygo.RoleWindowMenu, Label: "窗口"},
 		}))
 	}
+	if runtime.GOOS == "windows" {
+		w.state.WSLStage = "checking"
+		// Keep npm and account discovery out of first-run preparation.
+		w.afterSetup = func() {
+			w.startManagerUpdates()
+			w.refreshSubscription(true)
+			w.scanGateway(true)
+		}
+	}
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{Title: "CS Manager v" + strings.TrimSpace(buildVersion), Width: 648, Height: 472, MinWidth: 620, MinHeight: 444, Content: ui.View(w.view)})
 		w.win, w.post = win, win.Update
@@ -129,9 +138,13 @@ func (w *window) desktop() {
 				win.Invalidate()
 			}
 		})
-		w.startManagerUpdates()
+		if runtime.GOOS != "windows" {
+			w.startManagerUpdates()
+		}
 		w.refreshOnOpen()
-		w.scanGateway(true)
+		if runtime.GOOS != "windows" {
+			w.scanGateway(true)
+		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if !e.SessionEnding && w.blocksClose() {

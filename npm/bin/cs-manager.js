@@ -28,7 +28,7 @@ function isNpmGlobal(npm) {
   const [command, prefix] = npm;
   try {
     const modules = execFileSync(command, [...prefix, 'root', '--global'], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+      windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
     }).trim();
     return path.join(fs.realpathSync(modules), name) === fs.realpathSync(root);
   } catch {
@@ -134,7 +134,7 @@ function readPackageVersion() {
 function update(npm, env) {
   const [cmd, prefix] = npm;
   const invoke = (args, timeout) => {
-    const result = spawnSync(cmd, [...prefix, ...args], { env, timeout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = spawnSync(cmd, [...prefix, ...args], { env, timeout, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.status !== 0) {
       if (/\bE404\b/.test(result.stdout) || /\bE404\b/.test(result.stderr)) {
         throw new Error('npm 尚未提供此包，当前版本可继续使用。');
@@ -155,7 +155,7 @@ function update(npm, env) {
   invoke(['install', '--global', '--ignore-scripts', registry, `${name}@${latest}`], 600000);
   if (readPackageVersion() !== latest) throw new Error('无法核对更新后的全局包版本。');
   const probe = spawnSync(process.execPath, [__filename, '--version'], {
-    env, timeout: 45000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+    env, timeout: 45000, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
   });
   if (probe.status !== 0 || probe.stdout.trim() !== latest) {
     throw new Error('新版启动器的运行版本校验失败，请检查 npm 安装。');

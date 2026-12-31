@@ -29,7 +29,7 @@ func configureCommand(cmd *exec.Cmd, home, dir string) {
 	system, _ := windows.GetSystemDirectory()
 	root, _ := windows.GetWindowsDirectory()
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Env = []string{
 		"USERPROFILE=" + home, "HOME=" + home, "TEMP=" + dir, "TMP=" + dir,
 		"SystemRoot=" + root, "WINDIR=" + root, "PATH=" + system,

@@ -2,9 +2,13 @@
 
 package main
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
-func setupWindows(string, string, func(string)) (string, error) {
-	return "", errors.New("WSL2 初始化仅适用于 Windows")
+func checkWindows(context.Context, string, installReport) (updateState, error) {
+	return updateState{}, errors.New("WSL2 仅适用于 Windows")
 }
+
 func stopWindows(string) error { return errors.New("WSL2 后台管理仅适用于 Windows") }

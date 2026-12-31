@@ -107,7 +107,11 @@ jobs:
       - run: go vet ./...
       - shell: bash
         run: |
-          go build -o cs-manager-smoke.exe .
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            go build -ldflags="-H=windowsgui" -o cs-manager-smoke.exe .
+          else
+            go build -o cs-manager-smoke.exe .
+          fi
           test "$(./cs-manager-smoke.exe --version | tr -d '\r')" = "$(tr -d '\r\n' < VERSION)"
       - name: Verify pinned Linux and WSL model catalogs
         if: github.event_name == 'schedule'

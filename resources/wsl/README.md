@@ -20,17 +20,26 @@ $env:GOOS = 'linux'
 go build -trimpath -ldflags="-s -w" -o resources/wsl/manager-relay-linux-amd64 ./cmd/manager-relay
 if ($LASTEXITCODE) { throw "WSL relay build failed" }
 $env:GOOS = 'windows'
-go build -trimpath -o cs-manager.exe .
+go build -trimpath -ldflags="-H=windowsgui" -o cs-manager.exe .
 ```
 
 ## Install Claude Science in WSL2
 
 Start `cs-manager` on Windows or run `.\cs-manager.exe` for a source build.
-Select an Ubuntu or Debian WSL2 distribution with a regular default user.
-Click **一键安装** to install or **一键更新** to upgrade an older release.
-If needed, follow the prompts to enable WSL2, restart Windows and create
-the Ubuntu user. Windows features, the distribution and missing Linux packages
-may require a network connection.
+The **环境准备** page checks WSL2, a registered Linux distribution and
+its dependencies, then Claude Science. Select an existing Ubuntu or Debian
+distribution with a regular default user or use Ubuntu 24.04. Click **开始准备**
+to install missing components. Only Windows feature setup requests elevation.
+If Windows requires a reboot, reopen CS Manager with the same Windows account.
+
+CS Manager registers Ubuntu in the background and rechecks registration on
+retry. It uses the default ordinary user when available. For an uninitialized
+Ubuntu with a standard name such as `Ubuntu` or `Ubuntu-24.04`, it creates a
+password-locked `csmanager` account without sudo privileges. You do not need
+to open a terminal or enter a username or password. Existing distributions
+keep their default user. Both launch modes can select the managed account
+explicitly if the default is root or unavailable. CS Manager stops if it
+finds an unrelated account or home directory with the same name.
 
 After confirmation, Windows looks for Anthropic's original `operon-linux-x64`
 for **0.1.76** (build `806773b6`) locally. If needed, it retrieves the parts

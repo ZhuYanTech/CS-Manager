@@ -11,8 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"syscall"
 	"time"
 
 	"github.com/ZhuYanTech/CS-Manager/internal/wsl"
@@ -73,11 +71,11 @@ trap - EXIT
 check < /proc/self/fd/3
 exec /proc/self/fd/3`
 
-func wslRelayCmd(ctx context.Context, system, distro, script, id, digest string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, filepath.Join(system, "wsl.exe"), "--distribution", distro,
+func wslRelayCmd(ctx context.Context, account wsl.Account, system, distro, script, id, digest string) *exec.Cmd {
+	args := account.Args("--distribution", distro,
 		"--exec", "/bin/sh", "-c", script, "cs-manager-relay", id, digest)
+	cmd := managerCommand(ctx, filepath.Join(system, "wsl.exe"), args...)
 	cmd.Dir = system
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.WaitDelay = 2 * time.Second
 	// Only wsl.exe needs the host profile. No WSLENV, Codex or API settings.
 	cmd.Env = []string{"SystemRoot=" + filepath.Dir(system), "PATH=" + system}
@@ -101,15 +99,15 @@ func relayCommand(ctx context.Context, distro string) (*exec.Cmd, error) {
 	return prepareWSLRelay(ctx, system, distro, payload, runWSL, (*exec.Cmd).Run)
 }
 
-func prepareWSLRelay(ctx context.Context, system, distro string, payload []byte, list wsl.Run, send func(*exec.Cmd) error) (*exec.Cmd, error) {
+func prepareWSLRelay(ctx context.Context, system, distro string, payload []byte, run wsl.Run, send func(*exec.Cmd) error) (*exec.Cmd, error) {
 	setup, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
-	names, err := wsl.List(setup, list)
-	if err != nil || !slices.Contains(names, distro) {
-		return nil, errors.New("请选择已注册的 WSL2 发行版。")
+	account, err := wsl.Runtime(setup, run, distro)
+	if err != nil {
+		return nil, err
 	}
 	id, digest := rand.Text(), fmt.Sprintf("%x", sha256.Sum256(payload))
-	upload := wslRelayCmd(setup, system, distro, relayUpload, id, digest)
+	upload := wslRelayCmd(setup, account, system, distro, relayUpload, id, digest)
 	upload.Stdin = bytes.NewReader(payload)
 	if err := send(upload); err != nil {
 		if setup.Err() != nil {
@@ -117,5 +115,5 @@ func prepareWSLRelay(ctx context.Context, system, distro string, payload []byte,
 		}
 		return nil, errors.New("无法准备 WSL2 组件，请确认发行版使用普通用户、支持 x64 且 /tmp 可用。")
 	}
-	return wslRelayCmd(ctx, system, distro, relayExec, id, digest), nil
+	return wslRelayCmd(ctx, account, system, distro, relayExec, id, digest), nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -35,17 +36,18 @@ func (w *window) beginInstall() {
 				}
 			})
 		})
-		if err != nil {
+		if err != nil && before.WSLStage == "" {
 			return func() { w.setup = installFlow{} }, err
 		}
+		// Even a failed Windows install may have enabled WSL, registered
+		// Ubuntu or created a checkpoint. Rescan before offering a retry.
 		apply, checkErr := scanAfterInstall(target)
 		return func() {
 			w.setup = installFlow{}
 			if apply != nil {
 				apply(w)
 			}
-			if checkErr != nil {
-				w.ready = false
+			if checkErr != nil || err != nil {
 				return
 			}
 			if !complete {
@@ -53,13 +55,17 @@ func (w *window) beginInstall() {
 				return
 			}
 			if w.state.scienceReady() {
-				w.setup = installFlow{succeeded: true, percent: 100}
+				if before.WSLStage != "" {
+					w.page, w.toast = homePage, "环境已就绪"
+				} else {
+					w.setup = installFlow{succeeded: true, percent: 100}
+				}
 				w.onModeSelected()
 			} else {
 				w.homeTask.failed = true
 				w.homeTask.notice = "未检测到兼容的安装，请重新检测。"
 			}
-		}, checkErr
+		}, errors.Join(err, checkErr)
 	})
 }
 
@@ -111,12 +117,6 @@ func (w *window) installView(c *ui.Context) bool {
 	enabled := true
 	current := s.Installed.Version
 	switch {
-	case s.WSLStage == "restart":
-		title = restartMessage
-		enabled = false
-	case s.WSLPending != "":
-		title = "Windows 部署尚未完成"
-		label = "继续部署"
 	case current != "":
 		order, err := compareVersions(current, scienceVersion)
 		if err != nil || order >= 0 {
@@ -127,17 +127,9 @@ func (w *window) installView(c *ui.Context) bool {
 			label, button = "一键更新", "确认更新"
 			detail = "将 Claude Science 从 " + current + " 更新到 " + scienceVersion + "，保留项目数据。"
 		}
-	case s.DetectedPath != "" && s.WSLStage == "":
+	case s.DetectedPath != "":
 		title = "无法验证本机安装，请检查后重新检测。"
 		enabled = false
-	}
-	switch s.WSLStage {
-	case "enable":
-		detail += " 需要启用 WSL2 并安装 Ubuntu，可能需要重启 Windows。"
-	case "distro":
-		detail += " 将安装 Ubuntu 24.04，请按提示创建 Linux 用户。"
-	case "available":
-		detail += " 目标发行版为 " + w.path + "。"
 	}
 	if s.Running {
 		title = "请先退出旧版并停止后台，再更新到 " + scienceVersion

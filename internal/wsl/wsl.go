@@ -24,7 +24,7 @@ type Installation struct {
 var row = regexp.MustCompile(`^(.*\S)\s{2,}(\S+(?: \S+)*)\s+([12])$`)
 var version = regexp.MustCompile(`(?i)^(?:claude[- ]science\s+)?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][a-z0-9.+-]+)?)(?:\s+\([a-z0-9 ,_-]+\))?$`)
 
-func distros(raw []byte) []string {
+func decode(raw []byte) string {
 	text := string(raw)
 	if len(raw) >= 2 && (raw[1] == 0 || string(raw[:2]) == "\xff\xfe") {
 		var units []uint16
@@ -33,12 +33,16 @@ func distros(raw []byte) []string {
 		}
 		text = string(utf16.Decode(units))
 	}
+	return strings.TrimPrefix(text, "\ufeff")
+}
+
+func distros(raw []byte) []string {
 	var names []string
-	for _, line := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
+	for _, line := range strings.Split(decode(raw), "\n") {
 		line = strings.TrimSpace(line)
 		primary := strings.HasPrefix(line, "*")
 		m := row.FindStringSubmatch(strings.TrimSpace(strings.TrimPrefix(line, "*")))
-		if m == nil || m[3] != "2" || !safeName(m[1]) {
+		if m == nil || m[3] != "2" || !safeName(m[1]) || m[2] == "Installing" || m[2] == "Uninstalling" || m[2] == "Converting" {
 			continue
 		}
 		if primary {
@@ -88,14 +92,22 @@ func Scan(ctx context.Context, run Run, selected string) ([]string, []Installati
 		if selected != "" && selected != name {
 			continue
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		raw, err := inDistro(probeCtx, run, name, probe)
-		cancel()
-		if m := version.FindStringSubmatch(strings.TrimSpace(string(raw))); err == nil && m != nil {
-			found = append(found, Installation{name, m[1]})
+		if v := InstalledVersion(ctx, run, name); v != "" {
+			found = append(found, Installation{name, v})
 		}
 	}
 	return names, found, ctx.Err()
+}
+
+// InstalledVersion reads the CLI version for a name from the current snapshot.
+func InstalledVersion(ctx context.Context, run Run, name string) string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := inDistro(ctx, run, name, probe)
+	if m := version.FindStringSubmatch(strings.TrimSpace(string(raw))); err == nil && m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // Running distinguishes an idle runtime from an unavailable or malformed status response.

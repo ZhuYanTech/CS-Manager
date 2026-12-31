@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,10 +26,51 @@ func execute(ctx context.Context, run Run, args ...string) ([]byte, error) {
 // List returns eligible registered WSL2 distributions in default-first order.
 func List(ctx context.Context, run Run) ([]string, error) {
 	out, err := execute(ctx, run, "--list", "--verbose")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		return distros(out), nil
 	}
-	return distros(out), nil
+	// --verbose fails when no distro is registered. --quiet succeeds with
+	// empty output on modern WSL. Never treat a failed enumeration as empty.
+	quiet, quietErr := execute(ctx, run, "--list", "--quiet")
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if quietErr == nil && strings.TrimSpace(decode(quiet)) == "" {
+		return nil, nil
+	}
+	// Some inbox releases fail both commands and print localized help.
+	// The two example commands are invariant across display languages.
+	if quietErr != nil && noDistributions(out, err) && noDistributions(quiet, quietErr) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("无法读取 WSL2 发行版列表，请重新检测：%w", err)
+}
+
+func noDistributions(out []byte, err error) bool {
+	text := decode(out)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		text += decode(exit.Stderr)
+	}
+	return strings.Contains(text, "--list --online") && strings.Contains(text, "--install")
+}
+
+// The regular picker excludes WSL1 and in-progress registrations. Never
+// attempt a second installation or a conversion over a name they already own.
+func CheckNewName(ctx context.Context, run Run, name string) error {
+	out, err := execute(ctx, run, "--list", "--all", "--quiet")
+	if err != nil {
+		if noDistributions(out, err) {
+			return nil
+		}
+		return fmt.Errorf("无法确认发行版名称，请重新检测：%w", err)
+	}
+	for _, line := range strings.Split(decode(out), "\n") {
+		if strings.EqualFold(strings.TrimSpace(line), name) {
+			return fmt.Errorf("%s 已存在，请等待注册完成，或确认该发行版使用 WSL2 后重新检测", name)
+		}
+	}
+	return nil
 }
 
 func requireRegistered(ctx context.Context, run Run, name string) error {
@@ -41,7 +83,7 @@ func requireRegistered(ctx context.Context, run Run, name string) error {
 			return nil
 		}
 	}
-	return errors.New("select a registered WSL2 distribution")
+	return errors.New("请选择已注册的 WSL2 发行版")
 }
 
 const ordinaryUser = `test "$(id -u)" -gt 0`
@@ -110,20 +152,20 @@ func prerequisites(ctx context.Context, run Run, name string) (bool, error) {
 	case "missing":
 		return false, nil
 	default:
-		return false, errors.New("could not determine distro prerequisites")
+		return false, errors.New("无法确认 Linux 依赖，请重新检测")
 	}
 }
 
-// Deploy installs prerequisites and the official CLI for the distro's default user.
+// Deploy installs prerequisites and the official CLI for the selected ordinary account.
 func Deploy(ctx context.Context, run Run, name string, upload Run) error {
 	if err := requireRegistered(ctx, run, name); err != nil {
 		return err
 	}
 	if _, err := inDistro(ctx, run, name, ordinaryUser); err != nil {
-		return fmt.Errorf("open the selected distro, finish initial setup, and set a non-root default user before retrying: %w", err)
+		return fmt.Errorf("Linux 普通用户验证失败，请重试环境准备：%w", err)
 	}
 	if _, err := inDistro(ctx, run, name, aptDistro); err != nil {
-		return fmt.Errorf("deployment requires Debian or Ubuntu with apt: %w", err)
+		return fmt.Errorf("请选择支持 apt 的 Debian 或 Ubuntu：%w", err)
 	}
 	ready, err := prerequisites(ctx, run, name)
 	if err != nil {
@@ -131,14 +173,14 @@ func Deploy(ctx context.Context, run Run, name string, upload Run) error {
 	}
 	if !ready {
 		if _, err := execute(ctx, run, "--distribution", name, "--user", "root", "--exec", "/bin/sh", "-c", installPackages); err != nil {
-			return fmt.Errorf("install distro prerequisites with apt: %w", err)
+			return fmt.Errorf("安装 Linux 依赖失败，请检查网络和 apt 软件源后重试：%w", err)
 		}
 		ready, err = prerequisites(ctx, run, name)
 		if err != nil {
 			return err
 		}
 		if !ready {
-			return errors.New("check that the distro provides ca-certificates, bubblewrap >= 0.8, and socat before retrying")
+			return errors.New("请检查软件源是否提供 ca-certificates、bubblewrap >= 0.8 和 socat")
 		}
 	}
 	out, err := inDistro(ctx, run, name, probe)
@@ -148,7 +190,7 @@ func Deploy(ctx context.Context, run Run, name string, upload Run) error {
 	if err == nil {
 		match := version.FindStringSubmatch(strings.TrimSpace(string(out)))
 		if match == nil {
-			return errors.New("invalid version of the existing Claude Science CLI")
+			return errors.New("无法识别现有 Claude Science 版本")
 		}
 		if match[1] == supportedVersion {
 			return nil
@@ -164,14 +206,14 @@ func Deploy(ctx context.Context, run Run, name string, upload Run) error {
 		return errors.New("无法核实 WSL 中的现有安装，已停止替换")
 	}
 	if _, err := inDistro(ctx, upload, name, installCLI); err != nil {
-		return fmt.Errorf("run the Claude Science installer: %w", err)
+		return fmt.Errorf("Claude Science 安装失败：%w", err)
 	}
 	out, err = inDistro(ctx, run, name, probe)
 	if err != nil {
-		return fmt.Errorf("verify Claude Science version: %w", err)
+		return fmt.Errorf("Claude Science 版本验证失败：%w", err)
 	}
 	if match := version.FindStringSubmatch(strings.TrimSpace(string(out))); match == nil || match[1] != supportedVersion {
-		return errors.New("installed Claude Science returned an invalid version")
+		return errors.New("安装后未检测到所需的 Claude Science 版本")
 	}
 	return nil
 }

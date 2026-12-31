@@ -31,6 +31,7 @@ type window struct {
 	feedbackUntil                    time.Time
 	homeTask, modelTask, managerTask activity
 	refreshMenu                      func()
+	afterSetup                       func()
 	publishingDownloads              int
 
 	path                               string
@@ -82,6 +83,11 @@ func (w *window) job(a *activity, op operation, label string, work func() (func(
 			if err != nil {
 				a.notice = err.Error()
 				a.failed = true
+			}
+			if a == &w.homeTask && w.afterSetup != nil && !w.preparingWindows() {
+				start := w.afterSetup
+				w.afterSetup = nil
+				start()
 			}
 			if w.refreshMenu != nil && (a == &w.homeTask || a == &w.modelTask && op == changing) {
 				w.refreshMenu()
@@ -163,6 +169,10 @@ func (w *window) view(c *ui.Context) {
 		} else {
 			w.feedbackText = ""
 		}
+	}
+	if w.preparingWindows() {
+		w.preparationPage(c)
+		return
 	}
 	w.pageFrame(c, active, func() {
 		if home {
