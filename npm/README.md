@@ -2,6 +2,8 @@
 
 Install and launch **Claude Science 0.1.76**, the last supported standalone release. Use its native sign-in or open Projects with a model from your existing ChatGPT subscription. On macOS you can also use a custom API or a local Magpie gateway in Projects.
 
+[Standalone downloads](https://github.com/ZhuYanTech/CS-Manager/releases/latest) · [Upgrade guide](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/releases/README.md) · [Project backups](#back-up-custom-projects)
+
 ## Install and update
 
 Use Node.js 20 or later for your platform and CPU. **On Windows, run these commands on the Windows host**, for example in PowerShell. Claude Science runs inside WSL2.
@@ -12,7 +14,9 @@ cs-manager --version
 cs-manager
 ```
 
-The manager package (about 42 MB) includes the launcher and all three manager builds. Installing or updating it does not download Claude Science. No npm sign-in is required.
+The manager package includes the launcher and all three manager builds. Installing or updating it does not download Claude Science. No npm sign-in is required.
+
+### First launch
 
 On Windows, the **环境准备** page checks WSL2, Ubuntu or Debian, and Claude Science. Click **开始准备** to install missing components. If Windows requests a restart, reopen CS Manager with the same Windows account afterwards. Ubuntu setup runs in the background, including after an interrupted installation. The manager uses the existing ordinary default account when available. For an uninitialized Ubuntu distribution with a standard name, it creates a password-locked `csmanager` account without sudo privileges. No Ubuntu terminal, username or password is required. Existing distributions keep their default user. Once the checks pass, both launch modes are available.
 
@@ -67,12 +71,14 @@ The Windows helper carries requests over private process pipes. Codex and its cr
 
 ## Troubleshooting
 
+- **Windows reports no installed distributions** — Open the current manager under the same Windows account. Select **开始准备** or **继续准备**. The manager checks registration before initializing Ubuntu. Use **重试** after an interruption. See [Windows setup and recovery](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#windows-环境准备).
+- **Modal reports `helper found itself unconfined` on macOS** — Save your work and stop the custom service. Upgrade to 1.6.2 or later and relaunch custom mode to rebuild the runtime while keeping your projects.
 - **No ChatGPT models** — Check the default account in the host's official Codex client, then retry **测试连接**. A browser session or API key alone is insufficient. See [supported installation locations](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#chatgpt).
 - **Claude asks you to sign in** — Select **自定义模式** at the top of the home page and choose a ChatGPT model. **原生模式** uses the official sign-in.
 - **Image or PDF rejected** — Choose an image-capable model. The ChatGPT and OpenAI adapters allow up to 5 MiB per image and 32 MiB per request, including encoded attachments and history. For ChatGPT, send page images or extracted text from PDFs.
 - **Custom API on macOS** — Choose Anthropic Messages, OpenAI Chat Completions or OpenAI Responses. Use HTTPS for remote endpoints. Loopback endpoints can use HTTP. API and gateway keys stay in memory, so reenter them after quitting.
 - **Offline install** — [GitHub v1.6.0](https://github.com/ZhuYanTech/CS-Manager/releases/tag/v1.6.0) retains a complete `.tgz` (about 350 MB) with both Science installers. Verify it against that release's `SHA256SUMS`, then run `npm install --global --offline --ignore-scripts ./zhuyan-tech-cs-manager-1.6.0.tgz`. The smaller npm archive has the same filename but a different checksum. For a lightweight manager package, [stage the original installer locally](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/local-workspace.md#原包校验与离线安装). Prepare system dependencies such as WSL2 and Ubuntu before going offline.
-- **Migrating from `@cretu/cs-manager`** — Obtain the new archive first and keep the old one for rollback. Both packages provide the same command. Quit the manager, run `npm uninstall --global --ignore-scripts @cretu/cs-manager`, then install the new archive as above.
+- **Migrating from `@cretu/cs-manager`** — Obtain the new archive first and keep the old one for rollback. Both packages provide the same command. Quit the manager, run `npm uninstall --global --ignore-scripts @cretu/cs-manager`, then install the downloaded manager package. See the [migration steps](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/releases/README.md#迁移旧-npm-包).
 - **macOS cache signature error** — Quit CS Manager and remove only the affected version directory under `~/Library/Caches/com.cretu.cs-manager.npm/`. The launcher extracts and verifies the signed app again on the next start.
 
 ## Back up custom projects
@@ -99,4 +105,4 @@ See the [project guide](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/
 | `cs-manager launch-local` | Open the native browser interface |
 | `cs-manager start` / `cs-manager stop` | Manage the native service on macOS or Linux |
 
-For source builds and the GitHub Actions release process, see the [repository README](https://github.com/ZhuYanTech/CS-Manager#readme).
+See the [build and test guide](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/development.md) and [release workflow](https://github.com/ZhuYanTech/CS-Manager/blob/main/docs/releasing.md).

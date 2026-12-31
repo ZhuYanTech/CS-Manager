@@ -1,6 +1,6 @@
 {
   "name": "@zhuyan-tech/cs-manager",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "CS Manager for macOS arm64, Linux x64 and Windows x64",
   "repository": { "type": "git", "url": "git+https://github.com/ZhuYanTech/CS-Manager.git" },
   "bin": { "cs-manager": "bin/cs-manager.js" },

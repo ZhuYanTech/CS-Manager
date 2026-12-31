@@ -8,3 +8,6 @@ var Bootstrap []byte
 
 //go:embed local-runtime.cjs
 var Adapter []byte
+
+//go:embed folder-picker.js
+var FolderPicker []byte

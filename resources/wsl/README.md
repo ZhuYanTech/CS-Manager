@@ -1,5 +1,7 @@
 # Windows build
 
+[Windows setup and recovery](../../docs/local-workspace.md#windows-环境准备) · [Build and test guide](../../docs/development.md)
+
 Run `make windows` for a Windows x64 build with the WSL2 relay. The target
 builds the Linux helper before compiling the Windows executable. The generated
 ELF stays out of source control. Plain Go builds without the helper can still
