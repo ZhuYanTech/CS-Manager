@@ -52,7 +52,7 @@ func TestPinnedOfficial(t *testing.T) {
 		hash.Write([]byte(name))
 		hash.Write(web[name])
 	}
-	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "f90c9e52641aabfe44da1b86046f99b50bf1743a729cc4f99d167355935af46a" {
+	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "3b8b9e960f58d9ada72974348fe0061c32a453b938f01811afb7ccc2c1ab7b00" {
 		t.Fatalf("unexpected SHA-256 for %d published web assets: %s", len(web), got)
 	}
 	t.Logf("%d published web assets, %d bytes of Bun padding", len(web), len(entry)-len(bytes.TrimRight(entry, " ")))
@@ -84,6 +84,7 @@ func TestPinnedOfficial(t *testing.T) {
 			t.Fatal(err)
 		}
 		runNode(t, "published web", input, "../../tests/published_web.cjs")
+		runNode(t, "published sign-in", []byte(sources[strings.TrimSuffix(indexScript, ".js")]), "testdata/native_signin.cjs")
 	})
 }
 

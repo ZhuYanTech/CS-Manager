@@ -229,6 +229,10 @@ func cli(args []string) error {
 	case len(args) == 1 && args[0] == "launch":
 		return launchOriginal(p)
 	default:
-		return errors.New("用法：cs-manager [--version | check-update | install [版本] | update [版本] | restore | launch | launch-local | start | stop]；全局 npm 安装请用 self-update 更新 CS Manager")
+		updateArg := "[版本]"
+		if runtime.GOOS == "darwin" {
+			updateArg = "<版本>"
+		}
+		return fmt.Errorf("用法：cs-manager [--version | check-update | install [版本] | update %s | restore | launch | launch-local | start | stop]。全局 npm 安装请用 self-update 更新 CS Manager", updateArg)
 	}
 }

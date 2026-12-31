@@ -31,6 +31,10 @@ func webFiles(data, picker []byte) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	text, err = applyNativeSignIn(text)
+	if err != nil {
+		return nil, err
+	}
 	web[key] = []byte(text)
 	return relabel(web)
 }

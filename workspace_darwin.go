@@ -394,7 +394,7 @@ func (w *window) openWorkspaceWindow(target, kind string) {
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Claude Science · " + kind, Width: 1120, Height: 780,
-		Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession()},
+		Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), UserAgentSuffix: "CSManagerWorkspace/1"},
 	})
 	if w.workspaces == nil {
 		w.workspaces = make(map[string]*mygo.Window)
